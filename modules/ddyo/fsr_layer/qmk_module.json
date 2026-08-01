@@ -7,16 +7,20 @@
   },
   "keycodes": [
     {
-      "key": "FSR_CAL_IDLE",
-      "aliases": ["FSRCIDL"]
+      "key": "FSR_CAL",
+      "aliases": ["FSR_CAL"]
     },
     {
-      "key": "FSR_CAL_TOUCH",
-      "aliases": ["FSRCTCH"]
+      "key": "FSR_THRESHOLD_DOWN",
+      "aliases": ["FSRTHDN"]
     },
     {
       "key": "FSR_TOG",
-      "aliases": ["FSRTOG"]
+      "aliases": ["FSR_TOG"]
+    },
+    {
+      "key": "FSR_THRESHOLD_UP",
+      "aliases": ["FSRTHUP"]
     }
   ]
 }

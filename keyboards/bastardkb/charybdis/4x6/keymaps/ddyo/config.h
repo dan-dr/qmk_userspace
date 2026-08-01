@@ -83,7 +83,7 @@
 #    undef AUTO_MOUSE_DEFAULT_LAYER
 #endif
 #define AUTO_MOUSE_DEFAULT_LAYER 3
-#define AUTO_MOUSE_TIME 1500
+#define AUTO_MOUSE_TIME 200
 #define AUTO_MOUSE_THRESHOLD 5
 
 #undef USB_VBUS_PIN
@@ -100,16 +100,34 @@
 #undef ROTATIONAL_TRANSFORM_ANGLE
 #define ROTATIONAL_TRANSFORM_ANGLE -85
 
-/* FSR pedal → momentary FSR_LAYER (see modules/ddyo/fsr_layer).
- * Disable when the sensor is unwired — GP26 floats high without it and
+/* FSR touch input for QMK Auto Mouse (see modules/ddyo/fsr_layer).
+ * Disable when the sensor is unwired - GP26 floats high without it and
  * can stall boot. */
 #define FSR_ENABLE
 #define FSR_AUTO_CALIBRATE
-#define FSR_LAYER LAYER_POINTER
+/* Comment out to use is_fsr_touched() in a custom integration. */
+#define FSR_MOUSE_LAYER LAYER_POINTER
 #define FSR_PIN GP26
 #define FSR_THRESHOLD 150
-#define FSR_RELEASE_THRESHOLD 80
+#define FSR_RELEASE_THRESHOLD FSR_THRESHOLD
+#define FSR_DYNAMIC_THRESHOLD_STEP 10
+#define FSR_DYNAMIC_THRESHOLD_COMBO_MS 100
 #define FSR_SCAN_INTERVAL_MS 20
+#define FSR_TOUCH_CONSECUTIVE_COUNT 2
+#define FSR_CALIBRATE_INTERVAL_MS 3000
+#define FSR_CALIBRATE_SAMPLE_COUNT 10
+#define FSR_CALIBRATE_MAX_RANGE 100
+/* Set to 0 or lower to disable. Keeping this recovery is highly recommended. */
+#define FSR_TOUCH_TIMEOUT_SECONDS 60
+
+/*
+ * Future gesture plan only. Recognition and custom keycodes
+ * FSR_CLICK, FSR_DOUBLE_CLICK, and FSR_HARD_TOUCH are not implemented.
+ */
+// #define FSR_CLICK_MAX_DURATION_MS 250
+// #define FSR_DOUBLE_CLICK_TERM_MS 250
+// #define FSR_HARD_TOUCH_THRESHOLD 500
+// #define FSR_HARD_TOUCH_DURATION_MS 40
 
 #undef ADC_RESOLUTION
 #define ADC_RESOLUTION ADC_CFGR1_RES_12BIT

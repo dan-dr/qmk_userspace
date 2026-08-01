@@ -3,75 +3,117 @@
 
 #pragma once
 
+#include <stdbool.h>
+
 /**
- * Force-sensitive resistor as a momentary layer pedal.
+ * Force-sensitive resistor touch detector with an optional QMK Auto Mouse bridge.
  *
  * In keymap.json:
  *     "ddyo/fsr_layer"
  *
  * In config.h:
  *     #define FSR_ENABLE
- *     #define FSR_LAYER LAYER_POINTER
- *     #define FSR_AUTO_CALIBRATE   // optional: average idle for 10s on boot
+ *     #define FSR_AUTO_CALIBRATE
+ *     #define FSR_MOUSE_LAYER LAYER_POINTER  // Optional QMK Auto Mouse bridge.
  *
- * The FSR sensor is wired to the right half; the module scans and logs only
- * when is_keyboard_left() is false. Set FSR_ON_LEFT_SIDE to 1 if the sensor
- * moves to the left half.
+ * Automatic calibration waits for FSR_CALIBRATE_INTERVAL_MS of inactivity,
+ * then takes FSR_CALIBRATE_SAMPLE_COUNT background samples and uses their
+ * median as the baseline. Calibration never filters or blocks touch detection,
+ * never samples while touched, and is canceled by a touch.
  *
- * Keycodes (always available when the module is linked):
- *     FSR_CAL_IDLE  / FSRCIDL — average idle for FSR_IDLE_CALIBRATE_MS
- *     FSR_CAL_TOUCH / FSRCTCH — sample current reading as touch, set thresholds
- *     FSR_TOG       / FSRTOG  — toggle FSR scanning on/off (default on)
+ * Manual calibration uses the same quiet delay and sample batch. It overrides
+ * logical touch and suppresses reactivation until calibration completes. Stay
+ * idle and do not touch the trackball until it completes.
  *
- * Logs follow QMK console debug via dprintf (toggle with DB_TOGG).
+ * When FSR_MOUSE_LAYER and POINTING_DEVICE_AUTO_MOUSE_ENABLE are defined, the
+ * module makes confirmed FSR touch the sole QMK Auto Mouse activation signal.
+ * Pointing reports are ignored for activation. Leave FSR_MOUSE_LAYER undefined
+ * to keep layer behavior custom and read is_fsr_touched() instead.
  *
- * Optional overrides (defaults below):
- *     FSR_PIN, FSR_THRESHOLD, FSR_RELEASE_THRESHOLD, FSR_SCAN_INTERVAL_MS,
- *     FSR_RELEASE_HOLD_MS, FSR_BOOT_CALIBRATE_MS, FSR_IDLE_CALIBRATE_MS,
- *     FSR_CAL_MARGIN, FSR_CAL_HYSTERESIS, FSR_DEBUG_INTERVAL_MS, FSR_ON_LEFT_SIDE
+ * Keycodes:
+ *     FSR_CAL            / FSRCAL  - run manual calibration
+ *     FSR_THRESHOLD_DOWN / FSRTHDN - decrease the touch threshold delta
+ *     FSR_THRESHOLD_UP   / FSRTHUP - increase the touch threshold delta
+ *     FSR_TOG            / FSRTOG  - toggle FSR scanning
+ *
+ * Activate threshold down and up within FSR_DYNAMIC_THRESHOLD_COMBO_MS to print
+ * status to the console and type the current threshold without changing it.
+ *
+ * Future: optional touch-strength calibration may learn a relative threshold
+ * delta from an intentional touch. The current model uses a configured delta.
+ *
+ * Optional overrides:
+ *     FSR_PIN, FSR_THRESHOLD, FSR_RELEASE_THRESHOLD,
+ *     FSR_DYNAMIC_THRESHOLD_STEP, FSR_DYNAMIC_THRESHOLD_COMBO_MS,
+ *     FSR_SCAN_INTERVAL_MS, FSR_TOUCH_CONSECUTIVE_COUNT,
+ *     FSR_DEBUG_INTERVAL_MS,
+ *     FSR_CALIBRATE_INTERVAL_MS,
+ *     FSR_CALIBRATE_SAMPLE_COUNT, FSR_CALIBRATE_MAX_RANGE,
+ *     FSR_TOUCH_TIMEOUT_SECONDS, FSR_ON_LEFT_SIDE
  */
 
 #ifndef FSR_PIN
 #    define FSR_PIN GP26
 #endif
 
+/* ADC delta above the calibrated baseline required to detect touch. */
 #ifndef FSR_THRESHOLD
 #    define FSR_THRESHOLD 150
 #endif
 
+/*
+ * ADC delta below the absolute touch trigger required to release.
+ * Defaults to the configured FSR_THRESHOLD.
+ */
 #ifndef FSR_RELEASE_THRESHOLD
-#    define FSR_RELEASE_THRESHOLD 80
+#    define FSR_RELEASE_THRESHOLD FSR_THRESHOLD
+#endif
+
+#ifndef FSR_DYNAMIC_THRESHOLD_STEP
+#    define FSR_DYNAMIC_THRESHOLD_STEP 10
+#endif
+
+#ifndef FSR_DYNAMIC_THRESHOLD_COMBO_MS
+#    define FSR_DYNAMIC_THRESHOLD_COMBO_MS 100
 #endif
 
 #ifndef FSR_SCAN_INTERVAL_MS
 #    define FSR_SCAN_INTERVAL_MS 20
 #endif
 
-/* Keep FSR_LAYER on this long after the sensor crosses release. */
-#ifndef FSR_RELEASE_HOLD_MS
-#    define FSR_RELEASE_HOLD_MS 200
+/*
+ * Consecutive above-threshold scans required to confirm a touch. This adds
+ * approximately (count - 1) * FSR_SCAN_INTERVAL_MS of confirmation delay.
+ * For example, count 2 with a 20 ms scan interval adds about 20 ms.
+ */
+#ifndef FSR_TOUCH_CONSECUTIVE_COUNT
+#    define FSR_TOUCH_CONSECUTIVE_COUNT 2
 #endif
 
 #ifndef FSR_DEBUG_INTERVAL_MS
-#    define FSR_DEBUG_INTERVAL_MS 100
+#    define FSR_DEBUG_INTERVAL_MS 200
 #endif
 
-#ifndef FSR_BOOT_CALIBRATE_MS
-#    define FSR_BOOT_CALIBRATE_MS 10000
+#ifndef FSR_CALIBRATE_INTERVAL_MS
+#    define FSR_CALIBRATE_INTERVAL_MS 3000
 #endif
 
-#ifndef FSR_IDLE_CALIBRATE_MS
-#    define FSR_IDLE_CALIBRATE_MS 3000
+#ifndef FSR_CALIBRATE_SAMPLE_COUNT
+#    define FSR_CALIBRATE_SAMPLE_COUNT 10
 #endif
 
-/* Used when only idle is known (boot auto-cal): press = idle + margin. */
-#ifndef FSR_CAL_MARGIN
-#    define FSR_CAL_MARGIN 200
+/* Maximum ADC range accepted as stable automatic or manual calibration. */
+#ifndef FSR_CALIBRATE_MAX_RANGE
+#    define FSR_CALIBRATE_MAX_RANGE 100
 #endif
 
-/* Gap between press and release thresholds after touch calibration. */
-#ifndef FSR_CAL_HYSTERESIS
-#    define FSR_CAL_HYSTERESIS 100
+/*
+ * Recover a stuck touch by calibrating its current value, then releasing.
+ * Set to 0 or lower to disable. Keeping this recovery enabled is highly
+ * recommended.
+ */
+#ifndef FSR_TOUCH_TIMEOUT_SECONDS
+#    define FSR_TOUCH_TIMEOUT_SECONDS 60
 #endif
 
 /* Which physical half the FSR is soldered to. */
@@ -79,6 +121,13 @@
 #    define FSR_ON_LEFT_SIDE 0
 #endif
 
-#if defined(FSR_ENABLE) && !defined(FSR_LAYER)
-#    error "FSR_ENABLE requires FSR_LAYER (e.g. #define FSR_LAYER LAYER_POINTER)"
+#if FSR_CALIBRATE_SAMPLE_COUNT < 1 || FSR_CALIBRATE_SAMPLE_COUNT > 32
+#    error "FSR_CALIBRATE_SAMPLE_COUNT must be between 1 and 32"
 #endif
+
+#if FSR_TOUCH_CONSECUTIVE_COUNT < 1 || FSR_TOUCH_CONSECUTIVE_COUNT > 255
+#    error "FSR_TOUCH_CONSECUTIVE_COUNT must be between 1 and 255"
+#endif
+
+/* Confirmed sensor state for custom integrations when FSR_MOUSE_LAYER is absent. */
+bool is_fsr_touched(void);

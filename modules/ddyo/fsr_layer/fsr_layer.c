@@ -10,37 +10,75 @@ ASSERT_COMMUNITY_MODULES_MIN_API_VERSION(1, 0, 0);
 #ifdef FSR_ENABLE
 #    include "analog.h"
 #    include "debug.h"
+#    include "send_string.h"
+#    if defined(FSR_MOUSE_LAYER) && defined(POINTING_DEVICE_AUTO_MOUSE_ENABLE)
+#        include "pointing_device_auto_mouse.h"
+#    endif
 
 typedef enum {
-    FSR_CAL_NONE = 0,
-    FSR_CAL_BOOT_IDLE,
-    FSR_CAL_MANUAL_IDLE,
-} fsr_cal_mode_t;
+    FSR_CALIBRATION_NONE = 0,
+    FSR_CALIBRATION_MANUAL_WAIT,
+    FSR_CALIBRATION_AUTO,
+    FSR_CALIBRATION_MANUAL,
+    FSR_CALIBRATION_TIMEOUT,
+} fsr_calibration_mode_t;
 
-static bool           fsr_pressed         = false;
-static bool           fsr_layer_on        = false;
-static bool           fsr_rising_on_press = true;
-static bool           fsr_has_idle        = false;
-static bool           fsr_has_touch       = false;
-static bool           fsr_active          = true;
-static uint16_t       fsr_scan_timer      = 0;
-static uint16_t       fsr_debug_timer     = 0;
-static uint16_t       fsr_release_timer   = 0;
-static int16_t        fsr_max_reading     = 0;
-static int16_t        fsr_press_thr       = FSR_THRESHOLD;
-static int16_t        fsr_release_thr     = FSR_RELEASE_THRESHOLD;
-static int16_t        fsr_idle_avg        = 0;
-static int16_t        fsr_touch_avg       = 0;
-static fsr_cal_mode_t fsr_cal_mode        = FSR_CAL_NONE;
-static uint16_t       fsr_cal_timer       = 0;
-static uint32_t       fsr_cal_sum         = 0;
-static uint16_t       fsr_cal_count       = 0;
+static bool                   fsr_touched                              = false;
+static bool                   fsr_has_baseline                         = false;
+static bool                   fsr_active                               = true;
+static bool                   fsr_waiting_for_mouse_layer_release      = false;
+static uint16_t               fsr_scan_timer                           = 0;
+static uint16_t               fsr_debug_timer                          = 0;
+static uint16_t               fsr_calibration_due_timer                = 0;
+static uint16_t               fsr_touch_threshold_combo_timer          = 0;
+static uint32_t               fsr_touch_timer                          = 0;
+static int16_t                fsr_baseline                             = 0;
+static int16_t                fsr_touch_threshold                      = FSR_THRESHOLD;
+static int16_t                fsr_touch_trigger                        = FSR_THRESHOLD;
+static int16_t                fsr_release_trigger                      = 0;
+static int16_t                fsr_calibration_samples[FSR_CALIBRATE_SAMPLE_COUNT];
+static uint8_t                fsr_calibration_count                    = 0;
+static uint8_t                fsr_touch_consecutive_count              = 0;
+static fsr_calibration_mode_t fsr_calibration_mode                     = FSR_CALIBRATION_NONE;
+static int8_t                 fsr_pending_touch_threshold_adjustment   = 0;
 
 static bool fsr_is_sensor_side(void) {
 #    ifdef SPLIT_KEYBOARD
     return is_keyboard_left() == (FSR_ON_LEFT_SIDE != 0);
 #    else
     return true;
+#    endif
+}
+
+static bool fsr_auto_calibration_enabled(void) {
+#    ifdef FSR_AUTO_CALIBRATE
+    return true;
+#    else
+    return false;
+#    endif
+}
+
+static bool fsr_mouse_layer_on(void) {
+#    ifdef FSR_MOUSE_LAYER
+    return layer_state_is(FSR_MOUSE_LAYER);
+#    else
+    return false;
+#    endif
+}
+
+static int16_t fsr_mouse_layer(void) {
+#    ifdef FSR_MOUSE_LAYER
+    return FSR_MOUSE_LAYER;
+#    else
+    return -1;
+#    endif
+}
+
+static bool fsr_auto_mouse_bridge_enabled(void) {
+#    if defined(FSR_MOUSE_LAYER) && defined(POINTING_DEVICE_AUTO_MOUSE_ENABLE)
+    return true;
+#    else
+    return false;
 #    endif
 }
 
@@ -54,192 +92,440 @@ static int16_t fsr_clamp_adc(int32_t value) {
     return (int16_t)value;
 }
 
-static void fsr_log_calibration(const char *reason) {
-    int16_t span = 0;
-    if (fsr_has_idle && fsr_has_touch) {
-        span = (int16_t)(fsr_touch_avg - fsr_idle_avg);
-        if (span < 0) {
-            span = (int16_t)(-span);
-        }
+static int16_t fsr_clamp_touch_threshold(int32_t value) {
+    if (value < 1) {
+        return 1;
     }
-
-    dprintf("FSR cal [%s]\n", reason);
-    dprintf("  cfg margin:%d hyst:%d hold_ms:%d boot_ms:%d idle_ms:%d layer:%d\n", FSR_CAL_MARGIN, FSR_CAL_HYSTERESIS, FSR_RELEASE_HOLD_MS, FSR_BOOT_CALIBRATE_MS, FSR_IDLE_CALIBRATE_MS, FSR_LAYER);
-    dprintf("  idle:%s avg:%d  touch:%s avg:%d  span:%d\n", fsr_has_idle ? "yes" : "no", fsr_idle_avg, fsr_has_touch ? "yes" : "no", fsr_touch_avg, span);
-    dprintf("  polarity:%s  press_thr:%d  release_thr:%d  gap:%d\n", fsr_rising_on_press ? "rising" : "falling", fsr_press_thr, fsr_release_thr, fsr_rising_on_press ? (fsr_press_thr - fsr_release_thr) : (fsr_release_thr - fsr_press_thr));
-    if (fsr_has_idle && !fsr_has_touch) {
-        dprintf("  mode:idle-only  press=idle%c%d  release=press%c%d\n", fsr_rising_on_press ? '+' : '-', FSR_CAL_MARGIN, fsr_rising_on_press ? '-' : '+', FSR_CAL_HYSTERESIS);
-    } else if (fsr_has_idle && fsr_has_touch) {
-        dprintf("  mode:idle+touch  press=idle+40%%*delta  release=press%c%d\n", fsr_rising_on_press ? '-' : '+', FSR_CAL_HYSTERESIS);
-    } else {
-        dprintf("  mode:defaults  press:%d release:%d\n", FSR_THRESHOLD, FSR_RELEASE_THRESHOLD);
+    if (value > 4095) {
+        return 4095;
     }
+    return (int16_t)value;
 }
 
-static void fsr_apply_thresholds_from_idle_only(void) {
-    /* Idle-only cannot learn polarity; default rising (V rises under load).
-     * Touch calibration overrides this if touch < idle. */
-    fsr_rising_on_press = true;
-    fsr_press_thr       = fsr_clamp_adc((int32_t)fsr_idle_avg + FSR_CAL_MARGIN);
-    fsr_release_thr     = fsr_clamp_adc((int32_t)fsr_press_thr - FSR_CAL_HYSTERESIS);
-    if (fsr_release_thr >= fsr_press_thr) {
-        fsr_release_thr = fsr_press_thr > 0 ? (int16_t)(fsr_press_thr - 1) : 0;
-    }
-}
-
-static void fsr_apply_thresholds_from_idle_and_touch(void) {
-    int32_t idle  = fsr_idle_avg;
-    int32_t touch = fsr_touch_avg;
-    int32_t span  = touch - idle;
-    if (span < 0) {
-        span = -span;
-    }
-    if (span < 2) {
-        /* Touch ≈ idle: fall back to margin from idle. */
-        fsr_apply_thresholds_from_idle_only();
+static void fsr_apply_touch_triggers(void) {
+    if (!fsr_has_baseline) {
         return;
     }
 
-    fsr_rising_on_press = touch > idle;
-    /* Trip at 40% of the way from idle toward touch. */
-    int32_t press = idle + ((touch - idle) * 2) / 5;
-    fsr_press_thr = fsr_clamp_adc(press);
-
-    if (fsr_rising_on_press) {
-        fsr_release_thr = fsr_clamp_adc((int32_t)fsr_press_thr - FSR_CAL_HYSTERESIS);
-        if (fsr_release_thr >= fsr_press_thr) {
-            fsr_release_thr = fsr_press_thr > 0 ? (int16_t)(fsr_press_thr - 1) : 0;
-        }
-    } else {
-        fsr_release_thr = fsr_clamp_adc((int32_t)fsr_press_thr + FSR_CAL_HYSTERESIS);
-        if (fsr_release_thr <= fsr_press_thr) {
-            fsr_release_thr = fsr_press_thr < 4095 ? (int16_t)(fsr_press_thr + 1) : 4095;
-        }
+    fsr_touch_trigger = fsr_clamp_adc(
+        (int32_t)fsr_baseline + fsr_touch_threshold);
+    fsr_release_trigger = fsr_clamp_adc(
+        (int32_t)fsr_touch_trigger - FSR_RELEASE_THRESHOLD);
+    if (fsr_release_trigger >= fsr_touch_trigger) {
+        fsr_release_trigger = fsr_touch_trigger > 0 ? fsr_touch_trigger - 1 : 0;
     }
 }
 
-static void fsr_finish_idle_calibration(void) {
-    if (fsr_cal_count == 0) {
-        fsr_cal_mode = FSR_CAL_NONE;
-        dprintln("FSR cal idle: no samples");
+static const char *fsr_calibration_mode_name(void) {
+    switch (fsr_calibration_mode) {
+        case FSR_CALIBRATION_MANUAL_WAIT:
+            return "manual-wait";
+        case FSR_CALIBRATION_AUTO:
+            return "auto";
+        case FSR_CALIBRATION_MANUAL:
+            return "manual";
+        case FSR_CALIBRATION_TIMEOUT:
+            return "timeout";
+        default:
+            return "none";
+    }
+}
+
+static bool fsr_manual_calibration_active(void) {
+    return fsr_calibration_mode == FSR_CALIBRATION_MANUAL_WAIT ||
+           fsr_calibration_mode == FSR_CALIBRATION_MANUAL;
+}
+
+static void fsr_clear_calibration_samples(void) {
+    fsr_calibration_count = 0;
+}
+
+static int16_t fsr_calibration_min(void) {
+    if (fsr_calibration_count == 0) {
+        return 0;
+    }
+
+    int16_t minimum = fsr_calibration_samples[0];
+    for (uint8_t i = 1; i < fsr_calibration_count; i++) {
+        if (fsr_calibration_samples[i] < minimum) {
+            minimum = fsr_calibration_samples[i];
+        }
+    }
+    return minimum;
+}
+
+static int16_t fsr_calibration_max(void) {
+    if (fsr_calibration_count == 0) {
+        return 0;
+    }
+
+    int16_t maximum = fsr_calibration_samples[0];
+    for (uint8_t i = 1; i < fsr_calibration_count; i++) {
+        if (fsr_calibration_samples[i] > maximum) {
+            maximum = fsr_calibration_samples[i];
+        }
+    }
+    return maximum;
+}
+
+static int16_t fsr_calibration_range(void) {
+    return fsr_calibration_count > 0
+               ? (int16_t)(fsr_calibration_max() - fsr_calibration_min())
+               : 0;
+}
+
+static int16_t fsr_calibration_median(void) {
+    int16_t sorted[FSR_CALIBRATE_SAMPLE_COUNT];
+    for (uint8_t i = 0; i < fsr_calibration_count; i++) {
+        sorted[i] = fsr_calibration_samples[i];
+    }
+
+    for (uint8_t i = 1; i < fsr_calibration_count; i++) {
+        int16_t value = sorted[i];
+        uint8_t j     = i;
+        while (j > 0 && sorted[j - 1] > value) {
+            sorted[j] = sorted[j - 1];
+            j--;
+        }
+        sorted[j] = value;
+    }
+
+    uint8_t middle = fsr_calibration_count / 2;
+    if ((fsr_calibration_count % 2) != 0) {
+        return sorted[middle];
+    }
+    return (int16_t)(((int32_t)sorted[middle - 1] + sorted[middle]) / 2);
+}
+
+static void fsr_add_calibration_sample(int16_t reading) {
+    if (fsr_calibration_count < FSR_CALIBRATE_SAMPLE_COUNT) {
+        fsr_calibration_samples[fsr_calibration_count++] = reading;
+    }
+}
+
+static void fsr_reset_calibration_schedule(void) {
+    fsr_calibration_mode      = FSR_CALIBRATION_NONE;
+    fsr_calibration_due_timer = timer_read();
+    fsr_clear_calibration_samples();
+}
+
+static void fsr_calibrate_immediately(int16_t reading) {
+    fsr_baseline     = reading;
+    fsr_has_baseline = true;
+    fsr_apply_touch_triggers();
+    fsr_reset_calibration_schedule();
+    dprintf("FSR CALIBRATION instant baseline:%d trigger:%d\n", fsr_baseline,
+            fsr_touch_trigger);
+}
+
+static void fsr_cancel_calibration_for_touch(void) {
+    if (fsr_calibration_mode != FSR_CALIBRATION_NONE) {
+        dprintf("FSR CALIBRATION canceled mode:%s reason:touch\n",
+                fsr_calibration_mode_name());
+    }
+    fsr_reset_calibration_schedule();
+}
+
+static void fsr_commit_calibration(const char *reason) {
+    int16_t previous_baseline = fsr_baseline;
+    fsr_baseline              = fsr_calibration_median();
+    fsr_has_baseline          = true;
+    fsr_apply_touch_triggers();
+    dprintf("FSR CALIBRATION done mode:%s baseline:%d previous_baseline:%d "
+            "range:%d\n",
+            reason, fsr_baseline, previous_baseline, fsr_calibration_range());
+}
+
+static void fsr_log_status(const char *reason) {
+    dprintf("FSR status [%s]\n", reason);
+    dprintf("  baseline:%s%d trigger:%d touched:%d layer_on:%d active:%d "
+            "touch_threshold:%d calibration:%s\n",
+            fsr_has_baseline ? "" : "none/",
+            fsr_has_baseline ? fsr_baseline : 0, fsr_touch_trigger,
+            fsr_touched, fsr_mouse_layer_on(), fsr_active,
+            fsr_touch_threshold, fsr_calibration_mode_name());
+    dprintf("  config touch_threshold:%d threshold_step:%d "
+            "threshold_combo_ms:%d scan_interval_ms:%d "
+            "touch_consecutive_count:%d calibration_interval_ms:%d "
+            "touch_timeout_seconds:%d mouse_layer:%d auto_mouse_bridge:%d "
+            "automatic_calibration:%d\n",
+            fsr_touch_threshold, FSR_DYNAMIC_THRESHOLD_STEP,
+            FSR_DYNAMIC_THRESHOLD_COMBO_MS, FSR_SCAN_INTERVAL_MS,
+            FSR_TOUCH_CONSECUTIVE_COUNT, FSR_CALIBRATE_INTERVAL_MS,
+            FSR_TOUCH_TIMEOUT_SECONDS, fsr_mouse_layer(),
+            fsr_auto_mouse_bridge_enabled(), fsr_auto_calibration_enabled());
+}
+
+static void fsr_type_touch_threshold(void) {
+#    ifdef SEND_STRING_ENABLE
+    const char *threshold = get_u16_str((uint16_t)fsr_touch_threshold, ' ');
+    while (*threshold == ' ') {
+        threshold++;
+    }
+    send_string(threshold);
+#    endif
+}
+
+static void fsr_report_touch_threshold(void) {
+    fsr_log_status("touch threshold combo");
+    fsr_type_touch_threshold();
+}
+
+static void fsr_clear_touch_state(void) {
+    fsr_touched                         = false;
+    fsr_touch_consecutive_count         = 0;
+    fsr_touch_timer                     = 0;
+    fsr_waiting_for_mouse_layer_release = false;
+}
+
+static void fsr_end_touch(void) {
+    fsr_touched                         = false;
+    fsr_touch_consecutive_count         = 0;
+    fsr_touch_timer                     = 0;
+    fsr_waiting_for_mouse_layer_release =
+        fsr_auto_mouse_bridge_enabled() && fsr_mouse_layer_on();
+    if (!fsr_waiting_for_mouse_layer_release) {
+        fsr_reset_calibration_schedule();
+    }
+}
+
+static void fsr_start_manual_calibration(void) {
+    if (fsr_touched || fsr_mouse_layer_on() ||
+        fsr_waiting_for_mouse_layer_release) {
+        dprintln("FSR CALIBRATION manual override releasing active touch");
+    }
+
+    /* Manual calibration is an explicit recovery action and takes priority
+     * over the current logical touch and Auto Mouse layer state. */
+    fsr_clear_touch_state();
+    fsr_calibration_mode      = FSR_CALIBRATION_MANUAL_WAIT;
+    fsr_calibration_due_timer = timer_read();
+    fsr_clear_calibration_samples();
+    dprintf("FSR CALIBRATION scheduled mode:manual interval_ms:%d; "
+            "stay idle and do not touch the trackball\n",
+            FSR_CALIBRATE_INTERVAL_MS);
+}
+
+static void fsr_start_calibration_samples(fsr_calibration_mode_t mode) {
+    fsr_calibration_mode = mode;
+    fsr_clear_calibration_samples();
+    dprintf("FSR CALIBRATION start mode:%s\n", fsr_calibration_mode_name());
+}
+
+static void fsr_finish_calibration(void) {
+    int16_t range = fsr_calibration_range();
+    if (range <= FSR_CALIBRATE_MAX_RANGE) {
+        fsr_commit_calibration(fsr_calibration_mode_name());
+    } else {
+        dprintf("FSR CALIBRATION rejected mode:%s range:%d max_range:%d; "
+                "untouched signal was not stable\n",
+                fsr_calibration_mode_name(), range,
+                FSR_CALIBRATE_MAX_RANGE);
+    }
+    fsr_reset_calibration_schedule();
+}
+
+static void fsr_update_calibration(int16_t reading) {
+    /* Automatic calibration never filters touch. Manual calibration is an
+     * explicit override and suppresses touch until it finishes. */
+    if ((!fsr_manual_calibration_active() &&
+         (fsr_touched || fsr_mouse_layer_on() ||
+          fsr_waiting_for_mouse_layer_release)) ||
+        fsr_calibration_mode == FSR_CALIBRATION_TIMEOUT) {
         return;
     }
 
-    fsr_idle_avg = (int16_t)(fsr_cal_sum / fsr_cal_count);
-    fsr_has_idle = true;
-    fsr_cal_mode = FSR_CAL_NONE;
-
-    if (fsr_has_touch) {
-        fsr_apply_thresholds_from_idle_and_touch();
-    } else {
-        fsr_apply_thresholds_from_idle_only();
-    }
-
-    dprintf("FSR cal idle done samples:%u\n", fsr_cal_count);
-    fsr_log_calibration(fsr_has_touch ? "idle+touch" : "idle-only");
-}
-
-static void fsr_start_idle_calibration(fsr_cal_mode_t mode) {
-    fsr_cal_mode  = mode;
-    fsr_cal_timer = timer_read();
-    fsr_cal_sum   = 0;
-    fsr_cal_count = 0;
-    if (fsr_pressed || fsr_layer_on || fsr_release_timer != 0) {
-        fsr_pressed       = false;
-        fsr_release_timer = 0;
-        if (fsr_layer_on) {
-            fsr_layer_on = false;
-            layer_off(FSR_LAYER);
+    if (fsr_calibration_mode == FSR_CALIBRATION_NONE) {
+        if (!fsr_auto_calibration_enabled() ||
+            timer_elapsed(fsr_calibration_due_timer) <
+                FSR_CALIBRATE_INTERVAL_MS) {
+            return;
         }
-    }
-    dprintf("FSR cal idle start (%s, %dms) margin:%d hyst:%d\n", mode == FSR_CAL_BOOT_IDLE ? "boot" : "manual", mode == FSR_CAL_BOOT_IDLE ? FSR_BOOT_CALIBRATE_MS : FSR_IDLE_CALIBRATE_MS, FSR_CAL_MARGIN, FSR_CAL_HYSTERESIS);
-}
-
-static void fsr_release_layer_now(void) {
-    fsr_pressed       = false;
-    fsr_release_timer = 0;
-    if (fsr_layer_on) {
-        fsr_layer_on = false;
-        layer_off(FSR_LAYER);
-    }
-}
-
-static void fsr_calibrate_touch_now(int16_t reading) {
-    fsr_touch_avg = reading;
-    fsr_has_touch = true;
-
-    if (!fsr_has_idle) {
-        /* No idle yet — treat current reading as touch only; keep compile-time defaults until idle. */
-        fsr_log_calibration("touch-only (need idle)");
-        return;
+        fsr_start_calibration_samples(FSR_CALIBRATION_AUTO);
+    } else if (fsr_calibration_mode == FSR_CALIBRATION_MANUAL_WAIT) {
+        if (timer_elapsed(fsr_calibration_due_timer) <
+            FSR_CALIBRATE_INTERVAL_MS) {
+            return;
+        }
+        fsr_start_calibration_samples(FSR_CALIBRATION_MANUAL);
     }
 
-    fsr_apply_thresholds_from_idle_and_touch();
-    fsr_log_calibration("touch");
+    fsr_add_calibration_sample(reading);
+    if (fsr_calibration_count >= FSR_CALIBRATE_SAMPLE_COUNT) {
+        fsr_finish_calibration();
+    }
 }
 
-static bool fsr_is_press(int16_t reading) {
-    return fsr_rising_on_press ? (reading > fsr_press_thr) : (reading < fsr_press_thr);
+#    if FSR_TOUCH_TIMEOUT_SECONDS > 0
+static void fsr_start_timeout_calibration(void) {
+    fsr_calibration_mode = FSR_CALIBRATION_TIMEOUT;
+    fsr_clear_calibration_samples();
+    dprintf("FSR WARNING touch timeout:%ds; calibrating during activation, "
+            "then forcing release\n",
+            FSR_TOUCH_TIMEOUT_SECONDS);
+}
+
+static bool fsr_update_timeout_calibration(int16_t reading) {
+    if (fsr_calibration_mode != FSR_CALIBRATION_TIMEOUT) {
+        return false;
+    }
+
+    fsr_add_calibration_sample(reading);
+    if (fsr_calibration_count < FSR_CALIBRATE_SAMPLE_COUNT) {
+        return false;
+    }
+
+    int16_t range = fsr_calibration_range();
+    if (range > FSR_CALIBRATE_MAX_RANGE) {
+        dprintf("FSR WARNING timeout calibration range:%d exceeds "
+                "max_range:%d; using median for recovery\n",
+                range, FSR_CALIBRATE_MAX_RANGE);
+    }
+    fsr_commit_calibration("timeout");
+    fsr_end_touch();
+    dprintln("FSR WARNING touch timeout recovery released FSR activation");
+    return true;
+}
+#    endif
+
+static bool fsr_is_touch(int16_t reading) {
+    return reading > fsr_touch_trigger;
 }
 
 static bool fsr_is_release(int16_t reading) {
-    return fsr_rising_on_press ? (reading < fsr_release_thr) : (reading > fsr_release_thr);
+    return reading <= fsr_release_trigger;
+}
+
+static void fsr_apply_touch_threshold_adjustment(int8_t direction) {
+    int16_t previous    = fsr_touch_threshold;
+    fsr_touch_threshold = fsr_clamp_touch_threshold(
+        (int32_t)fsr_touch_threshold +
+        ((int32_t)direction * FSR_DYNAMIC_THRESHOLD_STEP));
+    if (fsr_touch_threshold == previous) {
+        return;
+    }
+
+    fsr_apply_touch_triggers();
+    dprintf("FSR touch threshold %d -> %d touch_trigger:%d\n", previous,
+            fsr_touch_threshold, fsr_touch_trigger);
+}
+
+static void fsr_flush_touch_threshold_adjustment(void) {
+    if (fsr_pending_touch_threshold_adjustment != 0 &&
+        timer_elapsed(fsr_touch_threshold_combo_timer) >
+            FSR_DYNAMIC_THRESHOLD_COMBO_MS) {
+        int8_t direction                        = fsr_pending_touch_threshold_adjustment;
+        fsr_pending_touch_threshold_adjustment = 0;
+        fsr_apply_touch_threshold_adjustment(direction);
+    }
+}
+
+static void fsr_queue_touch_threshold_adjustment(int8_t direction) {
+    if (fsr_pending_touch_threshold_adjustment != 0) {
+        if (fsr_pending_touch_threshold_adjustment == -direction &&
+            timer_elapsed(fsr_touch_threshold_combo_timer) <=
+                FSR_DYNAMIC_THRESHOLD_COMBO_MS) {
+            fsr_pending_touch_threshold_adjustment = 0;
+            fsr_report_touch_threshold();
+            return;
+        }
+        fsr_apply_touch_threshold_adjustment(
+            fsr_pending_touch_threshold_adjustment);
+    }
+
+    fsr_pending_touch_threshold_adjustment = direction;
+    fsr_touch_threshold_combo_timer        = timer_read();
 }
 
 static void fsr_debug_log(int16_t reading, bool state_changed) {
     if (state_changed) {
-        if (fsr_pressed) {
-            dprintf("FSR PRESS val:%d thr:%d/%d gap:%d pol:%s hold_ms:%d layer:%d\n", reading, fsr_press_thr, fsr_release_thr, fsr_rising_on_press ? (fsr_press_thr - fsr_release_thr) : (fsr_release_thr - fsr_press_thr), fsr_rising_on_press ? "rise" : "fall", FSR_RELEASE_HOLD_MS, FSR_LAYER);
-        } else if (fsr_release_timer != 0) {
-            dprintf("FSR RELEASE start hold:%dms val:%d thr:%d/%d layer:%d\n", FSR_RELEASE_HOLD_MS, reading, fsr_press_thr, fsr_release_thr, FSR_LAYER);
+        if (fsr_touched) {
+            dprintf("FSR TOUCH reading:%d baseline:%d trigger:%d touched:%d "
+                    "layer_on:%d active:%d touch_threshold:%d\n",
+                    reading, fsr_baseline, fsr_touch_trigger, fsr_touched,
+                    fsr_mouse_layer_on(), fsr_active, fsr_touch_threshold);
         } else {
-            dprintf("FSR RELEASE done val:%d thr:%d/%d layer:%d\n", reading, fsr_press_thr, fsr_release_thr, FSR_LAYER);
+            dprintf("FSR RELEASE reading:%d baseline:%d trigger:%d touched:%d "
+                    "layer_on:%d active:%d touch_threshold:%d\n",
+                    reading, fsr_baseline, fsr_touch_trigger, fsr_touched,
+                    fsr_mouse_layer_on(), fsr_active, fsr_touch_threshold);
         }
-    } else if (fsr_cal_mode != FSR_CAL_NONE) {
-        uint16_t cal_ms  = (fsr_cal_mode == FSR_CAL_BOOT_IDLE) ? FSR_BOOT_CALIBRATE_MS : FSR_IDLE_CALIBRATE_MS;
-        uint16_t elapsed = timer_elapsed(fsr_cal_timer);
-        int16_t  running = fsr_cal_count ? (int16_t)(fsr_cal_sum / fsr_cal_count) : reading;
-        dprintf("FSR cal %s val:%d avg:%d n:%u t:%u/%ums\n", fsr_cal_mode == FSR_CAL_BOOT_IDLE ? "boot" : "idle", reading, running, fsr_cal_count, elapsed, cal_ms);
-    } else {
-        dprintf("FSR val:%d max:%d thr:%d/%d pressed:%d layer_on:%d hold:%d active:%d idle:%d touch:%d pol:%s\n", reading, fsr_max_reading, fsr_press_thr, fsr_release_thr, fsr_pressed, fsr_layer_on, fsr_release_timer != 0 ? (int)timer_elapsed(fsr_release_timer) : -1, fsr_active, fsr_has_idle ? fsr_idle_avg : -1, fsr_has_touch ? fsr_touch_avg : -1, fsr_rising_on_press ? "rise" : "fall");
+        return;
     }
+
+    dprintf("FSR reading:%d baseline:%s%d trigger:%d touched:%d layer_on:%d "
+            "active:%d touch_threshold:%d calibration:%s\n",
+            reading, fsr_has_baseline ? "" : "none/",
+            fsr_has_baseline ? fsr_baseline : 0, fsr_touch_trigger,
+            fsr_touched, fsr_mouse_layer_on(), fsr_active,
+            fsr_touch_threshold, fsr_calibration_mode_name());
 }
 
-void keyboard_post_init_fsr_layer(void) {
-    fsr_press_thr   = FSR_THRESHOLD;
-    fsr_release_thr = FSR_RELEASE_THRESHOLD;
-    dprintf("FSR enabled pin:%d layer:%d side:%s\n", FSR_PIN, FSR_LAYER, FSR_ON_LEFT_SIDE ? "left" : "right");
-    fsr_log_calibration("boot defaults");
-#    ifdef FSR_AUTO_CALIBRATE
-    fsr_start_idle_calibration(FSR_CAL_BOOT_IDLE);
+bool is_fsr_touched(void) {
+    return fsr_active && fsr_touched;
+}
+
+#    if defined(FSR_MOUSE_LAYER) && defined(POINTING_DEVICE_AUTO_MOUSE_ENABLE)
+bool auto_mouse_activation(report_mouse_t mouse_report) {
+    (void)mouse_report;
+    return is_fsr_touched();
+}
 #    endif
+
+void keyboard_post_init_fsr_layer(void) {
+#    if defined(FSR_MOUSE_LAYER) && defined(POINTING_DEVICE_AUTO_MOUSE_ENABLE)
+    set_auto_mouse_layer(FSR_MOUSE_LAYER);
+    set_auto_mouse_enable(true);
+#    endif
+    dprintf("FSR enabled pin:%d mouse_layer:%d auto_mouse_bridge:%d side:%s "
+            "automatic_calibration:%d\n",
+            FSR_PIN, fsr_mouse_layer(), fsr_auto_mouse_bridge_enabled(),
+            FSR_ON_LEFT_SIDE ? "left" : "right",
+            fsr_auto_calibration_enabled());
+    if (fsr_auto_calibration_enabled()) {
+        dprintf("FSR automatic calibration interval:%dms "
+                "sample_count:%d; touch detection remains active\n",
+                FSR_CALIBRATE_INTERVAL_MS, FSR_CALIBRATE_SAMPLE_COUNT);
+    }
+    fsr_log_status("connect");
 }
 
 #endif // FSR_ENABLE
+
+#ifndef FSR_ENABLE
+bool is_fsr_touched(void) {
+    return false;
+}
+#endif
 
 bool process_record_fsr_layer(uint16_t keycode, keyrecord_t *record) {
 #ifdef FSR_ENABLE
     if (!fsr_is_sensor_side()) {
         return true;
     }
+
     switch (keycode) {
-        case FSR_CAL_IDLE:
+        case FSR_CAL:
             if (record->event.pressed) {
-                fsr_start_idle_calibration(FSR_CAL_MANUAL_IDLE);
+                fsr_start_manual_calibration();
             }
             return false;
-        case FSR_CAL_TOUCH:
+        case FSR_THRESHOLD_DOWN:
             if (record->event.pressed) {
-                fsr_calibrate_touch_now(analogReadPin(FSR_PIN));
+                fsr_queue_touch_threshold_adjustment(-1);
+            }
+            return false;
+        case FSR_THRESHOLD_UP:
+            if (record->event.pressed) {
+                fsr_queue_touch_threshold_adjustment(1);
             }
             return false;
         case FSR_TOG:
             if (record->event.pressed) {
-                fsr_active   = !fsr_active;
-                fsr_cal_mode = FSR_CAL_NONE;
-                /* Always drop the pedal layer on toggle so a press+disable
-                 * cannot leave FSR_LAYER stuck after switching elsewhere. */
-                fsr_release_layer_now();
+                fsr_active                             = !fsr_active;
+                fsr_pending_touch_threshold_adjustment = 0;
+                fsr_clear_touch_state();
+                fsr_reset_calibration_schedule();
                 dprintf("FSR %s\n", fsr_active ? "enabled" : "disabled");
             }
             return false;
@@ -256,73 +542,84 @@ void housekeeping_task_fsr_layer(void) {
     if (!fsr_is_sensor_side()) {
         return;
     }
+
+    fsr_flush_touch_threshold_adjustment();
+
     if (!fsr_active) {
-        /* Safety net: if scanning is off, never keep FSR_LAYER latched. */
-        fsr_release_layer_now();
+        fsr_clear_touch_state();
         return;
     }
 
-    if (fsr_scan_timer != 0 && timer_elapsed(fsr_scan_timer) < FSR_SCAN_INTERVAL_MS) {
+    if (fsr_scan_timer != 0 &&
+        timer_elapsed(fsr_scan_timer) < FSR_SCAN_INTERVAL_MS) {
         return;
     }
     fsr_scan_timer = timer_read();
 
     int16_t reading = analogReadPin(FSR_PIN);
-    if (reading > fsr_max_reading) {
-        fsr_max_reading = reading;
+
+    if (!fsr_has_baseline) {
+        fsr_calibrate_immediately(reading);
     }
 
-    if (fsr_cal_mode != FSR_CAL_NONE) {
-        fsr_cal_sum += (uint16_t)reading;
-        fsr_cal_count++;
-
-        uint16_t cal_ms = (fsr_cal_mode == FSR_CAL_BOOT_IDLE) ? FSR_BOOT_CALIBRATE_MS : FSR_IDLE_CALIBRATE_MS;
-        if (timer_elapsed(fsr_cal_timer) >= cal_ms) {
-            fsr_finish_idle_calibration();
+    bool fsr_state_changed              = false;
+    bool fsr_touch_candidate            = false;
+    bool fsr_manual_calibration_running = fsr_manual_calibration_active();
+    if (!fsr_touched && !fsr_manual_calibration_running) {
+        if (fsr_is_touch(reading)) {
+            fsr_touch_candidate = true;
+            if (fsr_touch_consecutive_count == 0) {
+                fsr_cancel_calibration_for_touch();
+            }
+            if (fsr_touch_consecutive_count < FSR_TOUCH_CONSECUTIVE_COUNT) {
+                fsr_touch_consecutive_count++;
+            }
+            if (fsr_touch_consecutive_count >= FSR_TOUCH_CONSECUTIVE_COUNT) {
+                fsr_touch_consecutive_count         = 0;
+                fsr_touched                         = true;
+                fsr_touch_timer                     = timer_read32();
+                fsr_waiting_for_mouse_layer_release = false;
+                fsr_state_changed                   = true;
+            }
+        } else {
+            fsr_touch_consecutive_count = 0;
         }
-
-        if (fsr_debug_timer == 0 || timer_elapsed(fsr_debug_timer) >= FSR_DEBUG_INTERVAL_MS) {
-            fsr_debug_timer = timer_read();
-            fsr_debug_log(reading, false);
-        }
-        return;
     }
 
-    bool fsr_state_changed = false;
-    if (!fsr_pressed && fsr_is_press(reading)) {
-        fsr_pressed       = true;
-        fsr_release_timer = 0;
+    if (!fsr_state_changed && fsr_touched && fsr_is_release(reading)) {
+        fsr_end_touch();
         fsr_state_changed = true;
-        if (!fsr_layer_on) {
-            fsr_layer_on = true;
-            layer_on(FSR_LAYER);
+    } else if (!fsr_state_changed && fsr_touched) {
+#    if FSR_TOUCH_TIMEOUT_SECONDS > 0
+        uint32_t timeout_ms =
+            (uint32_t)FSR_TOUCH_TIMEOUT_SECONDS * 1000UL;
+        if (fsr_calibration_mode != FSR_CALIBRATION_TIMEOUT &&
+            timer_elapsed32(fsr_touch_timer) >= timeout_ms) {
+            fsr_start_timeout_calibration();
         }
-    } else if (fsr_pressed && fsr_is_release(reading)) {
-        fsr_pressed       = false;
-        fsr_state_changed = true;
-#    if FSR_RELEASE_HOLD_MS > 0
-        fsr_release_timer = timer_read() | 1; /* non-zero sentinel */
-#    else
-        fsr_release_timer = 0;
-        if (fsr_layer_on) {
-            fsr_layer_on = false;
-            layer_off(FSR_LAYER);
+        if (fsr_update_timeout_calibration(reading)) {
+            fsr_state_changed = true;
         }
 #    endif
-    } else if (!fsr_pressed && fsr_release_timer != 0 && timer_elapsed(fsr_release_timer) >= FSR_RELEASE_HOLD_MS) {
-        fsr_release_timer = 0;
-        fsr_state_changed = true;
-        if (fsr_layer_on) {
-            fsr_layer_on = false;
-            layer_off(FSR_LAYER);
-        }
     }
 
-    if (fsr_state_changed || fsr_debug_timer == 0 || timer_elapsed(fsr_debug_timer) >= FSR_DEBUG_INTERVAL_MS) {
+    if (fsr_waiting_for_mouse_layer_release && !fsr_mouse_layer_on()) {
+        fsr_waiting_for_mouse_layer_release = false;
+        fsr_reset_calibration_schedule();
+        dprintln("FSR CALIBRATION timer started after mouse layer release");
+    }
+
+    if (fsr_manual_calibration_running ||
+        (!fsr_touched && !fsr_touch_candidate)) {
+        fsr_update_calibration(reading);
+    }
+
+    if (fsr_state_changed || fsr_debug_timer == 0 ||
+        timer_elapsed(fsr_debug_timer) >= FSR_DEBUG_INTERVAL_MS) {
         fsr_debug_timer = timer_read();
         fsr_debug_log(reading, fsr_state_changed);
     }
 #else
-    /* Module linked but inactive until FSR_ENABLE + FSR_LAYER are set. */
+    /* Module linked but inactive until FSR_ENABLE is defined. */
 #endif // FSR_ENABLE
 }
