@@ -263,7 +263,7 @@
       1,
       32261,
       210,
-      22272,
+      22273,
       209,
       1,
       0,
@@ -712,15 +712,15 @@
   ],
   "tapDances": [
     {
-      "on_tap": 211,
-      "on_hold": 32262,
-      "on_double_tap": 0,
-      "on_tap_hold": 0,
+      "on_tap": 231,
+      "on_hold": 231,
+      "on_double_tap": 231,
+      "on_tap_hold": 230,
       "custom_tapping_term": 0
     },
     {
-      "on_tap": 0,
-      "on_hold": 0,
+      "on_tap": 211,
+      "on_hold": 32262,
       "on_double_tap": 0,
       "on_tap_hold": 0,
       "custom_tapping_term": 0
