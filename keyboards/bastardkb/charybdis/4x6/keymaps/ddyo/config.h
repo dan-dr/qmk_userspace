@@ -85,6 +85,7 @@
 #define AUTO_MOUSE_DEFAULT_LAYER 3
 #define AUTO_MOUSE_TIME 200
 #define AUTO_MOUSE_THRESHOLD 5
+#define AUTO_MOUSE_DEBOUNCE 5
 
 #undef USB_VBUS_PIN
 #define USB_VBUS_PIN GP19
@@ -107,14 +108,13 @@
 /* Comment out to use is_fsr_touched() in a custom integration. */
 #define FSR_MOUSE_LAYER LAYER_POINTER
 #define FSR_PIN GP26
-#define FSR_THRESHOLD 150
+#define FSR_THRESHOLD 130
 #define FSR_RELEASE_THRESHOLD FSR_THRESHOLD
 #define FSR_DYNAMIC_THRESHOLD_STEP 10
 #define FSR_DYNAMIC_THRESHOLD_COMBO_MS 100
-#define FSR_SCAN_INTERVAL_MS 20
-#define FSR_DEBUG_INTERVAL_MS FSR_SCAN_INTERVAL_MS
-#define FSR_TOUCH_CONSECUTIVE_COUNT 2
-#define FSR_REFERENCE_SAMPLE_COUNT 10
+#define FSR_SCAN_INTERVAL_MS 1
+#define FSR_DEBUG_INTERVAL_MS 20
+#define FSR_MOTION_THRESHOLD 3
 /* Set to 0 or lower to disable. Keeping this recovery is highly recommended. */
 #define FSR_TOUCH_TIMEOUT_SECONDS 60
 

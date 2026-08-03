@@ -14,7 +14,7 @@ The `ddyo` keymap adapts an older Elite-C Charybdis shield to a Sea-Picro/Splink
 - When changing `keyboards/bastardkb/charybdis/4x6/keymaps/ddyo/keymap.c`, ask whether matching changes should also be made in the Argos keymap.
 - Custom left/right matrix maps use the bottom GP12-GP16 pins, freeing GP26 for the optional FSR and GP21 for trackball CS.
 - Handedness on GP27 and USB VBUS detection on GP19.
-- The optional GP26 FSR has a rolling idle reference, a configurable touch threshold, and console diagnostics.
+- The optional GP26 FSR has a trusted adaptive baseline, recovery state machine, configurable touch threshold, and console diagnostics.
 - Elite-C pin names map to the RP2040 controller so the old shield wiring still works.
 - Auto Mouse, precision, drag-scroll, and DPI state come from BastardKB's pointing-device module.
 
@@ -28,31 +28,49 @@ Pinned as Git submodules:
 
 ## FSR layer
 
-The FSR is sampled every `FSR_SCAN_INTERVAL_MS`. While idle, its reference is
-the median of the previous `FSR_REFERENCE_SAMPLE_COUNT` readings. The current
-reading is compared with that existing reference before it enters the sample
-window. This lets the reference follow slow post-release recovery without
-following a fast touch.
+The FSR is sampled every `FSR_SCAN_INTERVAL_MS`; this keymap uses 1 ms and logs
+every 20 ms plus state transitions. Durations and accumulated evidence use
+elapsed milliseconds, so changing the scan interval does not silently change a
+30 ms confirmation into a sample-count delay. A median-of-three input filter
+removes isolated ADC impulses. Debug rows include filtered ADC, detector state,
+recovery prediction, and signed PMW `x/y` accumulated since the previous row.
 
-Touch begins after `FSR_TOUCH_CONSECUTIVE_COUNT` consecutive readings reach
-`reference + FSR_THRESHOLD`. The first candidate freezes the reference, and
-candidate or touched readings are never added to its sample window. With the
-defaults, two scans at 20 ms add about 20 ms of confirmation after the first
-crossing.
+The detector keeps a rate-limited trusted idle baseline. It may follow slow
+drift only in `idle`; it is frozen throughout touch, release, and recovery. The
+first sensor reading seeds the baseline immediately. The current hardware's ADC
+value rises under touch.
 
-While touched, release occurs at or below the frozen touch trigger minus
-`FSR_RELEASE_THRESHOLD`. The release threshold defaults to `FSR_THRESHOLD`, so
-the default release point is the frozen reference. After release, the release
-reading and subsequent idle readings replace the oldest samples one at a time.
-The first sensor reading immediately seeds the entire window, so startup does
-not wait for a calibration interval. The current hardware's ADC value rises
-under touch.
+The detector states are:
+
+- `idle`: fast threshold and accumulated slow-touch evidence are active.
+- `touched`: the trusted baseline is frozen.
+- `releasing`: a peak-relative low excursion must remain valid for
+  `FSR_RELEASE_CONFIRM_MS`; trackball motion with positive FSR pressure can
+  reject the candidate.
+- `recovery`: release undershoot is quarantined. A short-window linear
+  prediction follows the untouched rebound without changing the trusted
+  baseline.
+- `provisional`: a weak or slow touch activates temporarily, but must validate
+  or cancel within `FSR_PROVISIONAL_TIMEOUT_MS`. It cannot create an indefinite
+  stuck activation.
+
+Recovery re-arms ordinary idle baseline tracking only after
+`FSR_RECOVERY_REARM_MIN_MS` and a full quiet window. A re-touch can activate
+before recovery completes through strong FSR evidence or accumulated FSR
+evidence assisted by recent PMW movement. Movement alone never activates.
+
+`FSR_THRESHOLD` is the fast touch delta above the trusted baseline.
+`FSR_RELEASE_THRESHOLD` remains a separate hysteresis value and defaults to
+`FSR_THRESHOLD`. Release also uses `FSR_RELEASE_MARGIN`, peak drop, and the
+confirmation duration. The checked-in values came from one synchronized
+20 ms capture and are initial hardware-validation parameters, not universal FSR
+constants.
 
 `FSR_CAL` is an explicit recovery action. It releases any logical touch and
-seeds the reference from the next sensor reading, even when FSR or its Auto
-Mouse layer was active. Stay idle and do not touch the trackball until that
-next scan completes. Touch-strength calibration is intentionally not used; a
-future version may learn the threshold delta from an intentional touch.
+seeds the baseline from the latest sensor reading, even when FSR or its Auto
+Mouse layer was active. Stay idle and do not touch the trackball when using it.
+Touch-strength calibration is intentionally not used; a future version may
+learn the threshold delta from an intentional touch.
 
 If a touch remains active for `FSR_TOUCH_TIMEOUT_SECONDS`, the module prints a
 warning, resets the reference from the current reading, and forces an FSR
@@ -71,12 +89,13 @@ recommended.
 Runtime threshold changes are not persisted and return to `FSR_THRESHOLD` when
 the keyboard restarts.
 
-With `FSR_MOUSE_LAYER` defined, confirmed FSR touch is the sole activation
-signal for QMK Auto Mouse. Trackball movement is ignored for layer activation.
-QMK keeps the layer active while the FSR remains touched, lets configured mouse
-keys keep it active afterward, and then removes it after `AUTO_MOUSE_TIME` or
-an eligible normal key. The current keymap uses 200 ms. The FSR module does
-not call `layer_on()` or `layer_off()` itself.
+With `FSR_MOUSE_LAYER` defined, computed FSR touch is the sole activation signal
+for QMK Auto Mouse. The module observes pointing reports before Auto Mouse
+debounce, but uses movement only as supporting recovery evidence. QMK keeps the
+layer active while the FSR remains touched, lets configured mouse keys keep it
+active afterward, and then removes it after `AUTO_MOUSE_TIME` or an eligible
+normal key. The current keymap uses a 200 ms hold and 5 ms Auto Mouse debounce.
+The FSR module does not call `layer_on()` or `layer_off()` itself.
 
 Leave `FSR_MOUSE_LAYER` undefined to disable the bridge and use
 `is_fsr_touched()` for custom behavior. On a split keyboard, that state is not
