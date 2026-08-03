@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""Record a synchronized, host-timestamped QMK FSR console session."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import os
+import pty
+import re
+import selectors
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import IO, Optional
+
+
+VERSION = "1.0.0"
+ANSI_ESCAPE = re.compile(r"\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+START_SOUNDS = ("/System/Library/Sounds/Tink.aiff",) * 3
+END_SOUNDS = ("/System/Library/Sounds/Basso.aiff",) * 2
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Show and save fresh QMK Console output with host timestamps and "
+            "audible start/end synchronization markers for a Borumi recording."
+        ),
+        epilog=(
+            "Run the command, wait for QMK to connect, start Borumi, press Enter, "
+            "then press Ctrl-C when the interaction sample is complete."
+        ),
+    )
+    parser.add_argument(
+        "--device",
+        help="QMK Console device selector, for example A8F8:1833:1",
+    )
+    parser.add_argument(
+        "--output-root",
+        type=Path,
+        help="capture directory parent (default: <repository>/fsr-recordings)",
+    )
+    parser.add_argument(
+        "--no-sound",
+        action="store_true",
+        help="print synchronization markers without playing system sounds",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
+    return parser.parse_args()
+
+
+def clean_console_line(value: str) -> str:
+    return ANSI_ESCAPE.sub("", value).rstrip("\r")
+
+
+def next_capture_directory(output_root: Path) -> Path:
+    output_root.mkdir(parents=True, exist_ok=True)
+    date = datetime.now().astimezone().strftime("%Y-%m-%d")
+    for index in range(1, 1000):
+        candidate = output_root / f"{date}-video-run{index}"
+        try:
+            candidate.mkdir()
+            return candidate
+        except FileExistsError:
+            continue
+    raise RuntimeError(f"could not allocate a capture directory below {output_root}")
+
+
+class CaptureSession:
+    def __init__(self, capture_dir: Path, sound_enabled: bool) -> None:
+        self.capture_dir = capture_dir
+        self.sound_enabled = sound_enabled
+        self.log: Optional[IO[str]] = None
+        self.sync_log: Optional[IO[str]] = None
+        self.sync_writer: Optional[csv.writer] = None
+        self.started = False
+        self.stop_requested = False
+        self.force_stop = False
+        self.stop_tone_done = threading.Event()
+        self._output_lock = threading.Lock()
+        self._sound_threads: list[threading.Thread] = []
+        self._signal_count = 0
+
+    def handle_interrupt(self, _signum: int, _frame: object) -> None:
+        self._signal_count += 1
+        if self._signal_count == 1:
+            self.stop_requested = True
+        else:
+            self.force_stop = True
+
+    def start(self) -> None:
+        log_path = self.capture_dir / "console.timestamped.log"
+        sync_path = self.capture_dir / "sync-events.csv"
+        self.log = log_path.open("x", encoding="utf-8", buffering=1)
+        self.sync_log = sync_path.open("x", encoding="utf-8", newline="", buffering=1)
+        self.sync_writer = csv.writer(self.sync_log)
+        self.sync_writer.writerow(("event", "host_ms", "anchor", "sound_pattern"))
+        self.started = True
+        self.emit_sync("start", START_SOUNDS)
+
+    def write_console_line(self, line: str) -> None:
+        host_ms = time.time_ns() // 1_000_000
+        formatted = f"host_ms:{host_ms} {line}"
+        self._write_line(formatted)
+
+    def _write_line(
+        self,
+        line: str,
+        sync_row: Optional[tuple[str, int, str, str]] = None,
+    ) -> None:
+        with self._output_lock:
+            print(line, flush=True)
+            if self.log is not None:
+                self.log.write(line + "\n")
+            if sync_row is not None and self.sync_writer is not None:
+                self.sync_writer.writerow(sync_row)
+
+    def emit_sync(self, event: str, sounds: tuple[str, ...]) -> None:
+        host_ms = time.time_ns() // 1_000_000
+        pattern = "+".join(Path(sound).stem for sound in sounds)
+        marker = (
+            f"host_ms:{host_ms} SYNC event:{event} anchor:visual sound:{pattern}"
+        )
+        self._write_line(marker, (event, host_ms, "visual", pattern))
+
+        done = self.stop_tone_done if event == "end" else None
+        if not self.sound_enabled:
+            if done is not None:
+                done.set()
+            return
+
+        def play() -> None:
+            try:
+                for index, sound in enumerate(sounds, start=1):
+                    beep_host_ms = time.time_ns() // 1_000_000
+                    beep_name = Path(sound).stem
+                    beep_marker = (
+                        f"host_ms:{beep_host_ms} SYNC_BEEP event:{event} "
+                        f"index:{index}/{len(sounds)} anchor:audio_launch "
+                        f"sound:{beep_name}"
+                    )
+                    self._write_line(
+                        beep_marker,
+                        (
+                            f"{event}_beep_{index}",
+                            beep_host_ms,
+                            "audio_launch",
+                            beep_name,
+                        ),
+                    )
+                    subprocess.run(
+                        ("/usr/bin/afplay", sound),
+                        check=False,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+            finally:
+                if done is not None:
+                    done.set()
+
+        thread = threading.Thread(
+            target=play,
+            name=f"fsr-sync-{event}",
+            daemon=True,
+        )
+        self._sound_threads.append(thread)
+        thread.start()
+
+    def request_stop(self) -> None:
+        if self.started and not self.stop_tone_done.is_set():
+            with self._output_lock:
+                print(
+                    "\nEnding capture; keep Borumi recording until the tones finish.",
+                    flush=True,
+                )
+            self.emit_sync("end", END_SOUNDS)
+
+    def close(self) -> None:
+        for thread in self._sound_threads:
+            thread.join(timeout=3)
+        with self._output_lock:
+            if self.log is not None:
+                self.log.close()
+            if self.sync_log is not None:
+                self.sync_log.close()
+
+
+def terminate_process(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        process.wait(timeout=2)
+    except (ProcessLookupError, subprocess.TimeoutExpired):
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=2)
+
+
+def main() -> int:
+    args = parse_args()
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        print("fsr-capture: an interactive terminal is required", file=sys.stderr)
+        return 2
+
+    repo_root = Path(__file__).resolve().parent.parent
+    output_root = (args.output_root or repo_root / "fsr-recordings").resolve()
+    if not args.no_sound:
+        missing_sounds = [sound for sound in START_SOUNDS + END_SOUNDS if not Path(sound).is_file()]
+        if shutil.which("afplay") is None or missing_sounds:
+            print("fsr-capture: required macOS synchronization sounds are unavailable", file=sys.stderr)
+            return 1
+
+    capture_dir = next_capture_directory(output_root)
+    command = ["mise", "exec", "--", "qmk", "console"]
+    if args.device:
+        command.extend(("--device", args.device))
+
+    print(f"Capture directory: {capture_dir}")
+    print("Connecting to QMK Console…", flush=True)
+
+    master_fd, slave_fd = pty.openpty()
+    process = subprocess.Popen(
+        command,
+        cwd=repo_root,
+        stdin=slave_fd,
+        stdout=slave_fd,
+        stderr=slave_fd,
+        close_fds=True,
+        start_new_session=True,
+    )
+    os.close(slave_fd)
+    os.set_blocking(master_fd, False)
+
+    session = CaptureSession(capture_dir, not args.no_sound)
+    signal.signal(signal.SIGINT, session.handle_interrupt)
+    selector = selectors.DefaultSelector()
+    selector.register(master_fd, selectors.EVENT_READ, "console")
+    selector.register(sys.stdin, selectors.EVENT_READ, "stdin")
+    pending = bytearray()
+    connected = False
+    prompted = False
+    stop_marker_emitted = False
+    completed = False
+
+    try:
+        while True:
+            if session.force_stop:
+                print("\nCapture forced closed by second Ctrl-C.", file=sys.stderr)
+                break
+            if session.stop_requested and not session.started:
+                print("\nCapture canceled before recording started.", file=sys.stderr)
+                break
+            if session.stop_requested and not stop_marker_emitted:
+                stop_marker_emitted = True
+                session.request_stop()
+            if stop_marker_emitted and session.stop_tone_done.is_set():
+                completed = True
+                break
+            if process.poll() is not None:
+                if not session.stop_requested:
+                    print(
+                        f"fsr-capture: QMK Console exited with status {process.returncode}",
+                        file=sys.stderr,
+                    )
+                break
+
+            for key, _mask in selector.select(timeout=0.1):
+                if key.data == "stdin":
+                    sys.stdin.readline()
+                    if connected and not session.started:
+                        # Drop every byte received before Enter. If console and
+                        # stdin become ready together, none of the buffered
+                        # preflight stream may enter the fresh capture.
+                        pending.clear()
+                        while True:
+                            try:
+                                if not os.read(master_fd, 65536):
+                                    break
+                            except (BlockingIOError, OSError):
+                                break
+                        session.start()
+                        print("Capture active. Perform the sample; press Ctrl-C to finish.\n")
+                    elif not connected:
+                        print("Still waiting for QMK Console to connect.", flush=True)
+                    continue
+
+                try:
+                    chunk = os.read(master_fd, 65536)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    continue
+                pending.extend(chunk)
+                while b"\n" in pending:
+                    raw_line, _, remainder = pending.partition(b"\n")
+                    pending = bytearray(remainder)
+                    line = clean_console_line(raw_line.decode("utf-8", errors="replace"))
+                    if not line:
+                        continue
+                    if "Console Connected:" in line:
+                        connected = True
+                    if session.started:
+                        session.write_console_line(line)
+                    elif not connected:
+                        print(line, flush=True)
+                    elif not prompted:
+                        prompted = True
+                        print("QMK Console connected.")
+                        print("Start Borumi with iPhone video, terminal, and system audio.")
+                        print("Press Enter here to begin the fresh data file and start sync tones.", flush=True)
+    finally:
+        selector.close()
+        terminate_process(process)
+        os.close(master_fd)
+        session.close()
+
+    if not session.started:
+        try:
+            capture_dir.rmdir()
+        except OSError:
+            pass
+        print("No capture started; no data was saved.", file=sys.stderr)
+        return 1
+    if completed:
+        print(f"Saved synchronized capture: {capture_dir}")
+        return 0
+    print(f"Incomplete capture kept for inspection: {capture_dir}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

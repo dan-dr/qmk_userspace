@@ -7,3 +7,5 @@ qmk_firmware/
 .DS_Store
 .vscode/settings.json
 plans
+fsr-recordings
+fsr-replay

@@ -13,17 +13,15 @@
  *
  * In config.h:
  *     #define FSR_ENABLE
- *     #define FSR_AUTO_CALIBRATE
  *     #define FSR_MOUSE_LAYER LAYER_POINTER  // Optional QMK Auto Mouse bridge.
  *
- * Automatic calibration waits for FSR_CALIBRATE_INTERVAL_MS of inactivity,
- * then takes FSR_CALIBRATE_SAMPLE_COUNT background samples and uses their
- * median as the baseline. Calibration never filters or blocks touch detection,
- * never samples while touched, and is canceled by a touch.
+ * The touch reference is the median of the previous
+ * FSR_REFERENCE_SAMPLE_COUNT idle readings. The current reading is compared
+ * before it enters the sample window. A touch candidate freezes the reference
+ * until it is rejected or released.
  *
- * Manual calibration uses the same quiet delay and sample batch. It overrides
- * logical touch and suppresses reactivation until calibration completes. Stay
- * idle and do not touch the trackball until it completes.
+ * Manual calibration overrides logical touch and seeds the reference from the
+ * next sensor reading. Stay idle and do not touch the trackball for that scan.
  *
  * When FSR_MOUSE_LAYER and POINTING_DEVICE_AUTO_MOUSE_ENABLE are defined, the
  * module makes confirmed FSR touch the sole QMK Auto Mouse activation signal.
@@ -46,9 +44,7 @@
  *     FSR_PIN, FSR_THRESHOLD, FSR_RELEASE_THRESHOLD,
  *     FSR_DYNAMIC_THRESHOLD_STEP, FSR_DYNAMIC_THRESHOLD_COMBO_MS,
  *     FSR_SCAN_INTERVAL_MS, FSR_TOUCH_CONSECUTIVE_COUNT,
- *     FSR_DEBUG_INTERVAL_MS,
- *     FSR_CALIBRATE_INTERVAL_MS,
- *     FSR_CALIBRATE_SAMPLE_COUNT, FSR_CALIBRATE_MAX_RANGE,
+ *     FSR_DEBUG_INTERVAL_MS, FSR_REFERENCE_SAMPLE_COUNT,
  *     FSR_TOUCH_TIMEOUT_SECONDS, FSR_ON_LEFT_SIDE
  */
 
@@ -56,7 +52,7 @@
 #    define FSR_PIN GP26
 #endif
 
-/* ADC delta above the calibrated baseline required to detect touch. */
+/* ADC delta above the rolling reference required to detect touch. */
 #ifndef FSR_THRESHOLD
 #    define FSR_THRESHOLD 150
 #endif
@@ -94,21 +90,12 @@
 #    define FSR_DEBUG_INTERVAL_MS 200
 #endif
 
-#ifndef FSR_CALIBRATE_INTERVAL_MS
-#    define FSR_CALIBRATE_INTERVAL_MS 3000
-#endif
-
-#ifndef FSR_CALIBRATE_SAMPLE_COUNT
-#    define FSR_CALIBRATE_SAMPLE_COUNT 10
-#endif
-
-/* Maximum ADC range accepted as stable automatic or manual calibration. */
-#ifndef FSR_CALIBRATE_MAX_RANGE
-#    define FSR_CALIBRATE_MAX_RANGE 100
+#ifndef FSR_REFERENCE_SAMPLE_COUNT
+#    define FSR_REFERENCE_SAMPLE_COUNT 10
 #endif
 
 /*
- * Recover a stuck touch by calibrating its current value, then releasing.
+ * Recover a stuck touch by resetting its reference, then releasing.
  * Set to 0 or lower to disable. Keeping this recovery enabled is highly
  * recommended.
  */
@@ -121,8 +108,8 @@
 #    define FSR_ON_LEFT_SIDE 0
 #endif
 
-#if FSR_CALIBRATE_SAMPLE_COUNT < 1 || FSR_CALIBRATE_SAMPLE_COUNT > 32
-#    error "FSR_CALIBRATE_SAMPLE_COUNT must be between 1 and 32"
+#if FSR_REFERENCE_SAMPLE_COUNT < 1 || FSR_REFERENCE_SAMPLE_COUNT > 32
+#    error "FSR_REFERENCE_SAMPLE_COUNT must be between 1 and 32"
 #endif
 
 #if FSR_TOUCH_CONSECUTIVE_COUNT < 1 || FSR_TOUCH_CONSECUTIVE_COUNT > 255

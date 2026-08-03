@@ -104,7 +104,6 @@
  * Disable when the sensor is unwired - GP26 floats high without it and
  * can stall boot. */
 #define FSR_ENABLE
-#define FSR_AUTO_CALIBRATE
 /* Comment out to use is_fsr_touched() in a custom integration. */
 #define FSR_MOUSE_LAYER LAYER_POINTER
 #define FSR_PIN GP26
@@ -113,10 +112,9 @@
 #define FSR_DYNAMIC_THRESHOLD_STEP 10
 #define FSR_DYNAMIC_THRESHOLD_COMBO_MS 100
 #define FSR_SCAN_INTERVAL_MS 20
+#define FSR_DEBUG_INTERVAL_MS FSR_SCAN_INTERVAL_MS
 #define FSR_TOUCH_CONSECUTIVE_COUNT 2
-#define FSR_CALIBRATE_INTERVAL_MS 3000
-#define FSR_CALIBRATE_SAMPLE_COUNT 10
-#define FSR_CALIBRATE_MAX_RANGE 100
+#define FSR_REFERENCE_SAMPLE_COUNT 10
 /* Set to 0 or lower to disable. Keeping this recovery is highly recommended. */
 #define FSR_TOUCH_TIMEOUT_SECONDS 60
 

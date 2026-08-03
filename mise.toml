@@ -27,3 +27,9 @@ alias = ["backup", "qb"]
 description = "Back up and commit Argos without flashing"
 raw = true
 run = "./bin/flash-charybdis --backup-only"
+
+[tasks.capture-fsr]
+alias = ["fsr-capture"]
+description = "Record synchronized QMK FSR console data for a Borumi video"
+raw = true
+run = "./bin/fsr-capture"

@@ -8,7 +8,7 @@
   "keycodes": [
     {
       "key": "FSR_CAL",
-      "aliases": ["FSR_CAL"]
+      "aliases": ["FSRCAL"]
     },
     {
       "key": "FSR_THRESHOLD_DOWN",
@@ -16,7 +16,7 @@
     },
     {
       "key": "FSR_TOG",
-      "aliases": ["FSR_TOG"]
+      "aliases": ["FSRTOG"]
     },
     {
       "key": "FSR_THRESHOLD_UP",
