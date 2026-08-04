@@ -1069,7 +1069,7 @@
   "comboTerm": 50,
   "isVIAOnly": false,
   "isLeftHanded": false,
-  "autoMouseLayerEnabled": true,
+  "autoMouseLayerEnabled": false,
   "autoPrecisionOnMouseLayerEnabled": false,
   "invertXAxisDragscroll": false,
   "invertYAxisDragscroll": false,
