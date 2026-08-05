@@ -8,49 +8,28 @@
 
 static fsr_detector_config_t test_config(void) {
     return (fsr_detector_config_t){
-        .touch_threshold               = 130,
-        .release_threshold             = 130,
-        .shock_delta                   = 100,
-        .baseline_gate                 = 80,
-        .baseline_alpha_per_mille      = 100,
-        .baseline_up_rate              = 100,
-        .baseline_down_rate            = 20,
-        .slow_touch_guard              = 20,
-        .slow_touch_area               = 2500,
-        .slow_touch_leak_per_ms        = 5,
-        .touch_fast_duration_ms        = 30,
-        .touch_peak_decay_rate         = 100,
-        .release_margin                = 40,
-        .release_drop                  = 260,
-        .release_motion_min_excess     = 40,
-        .release_confirm_ms            = 180,
-        .recovery_min_ms               = 100,
-        .recovery_prediction_window_ms = 120,
-        .recovery_max_slope            = 1000,
-        .recovery_track_gate           = 80,
-        .recovery_sample_interval_ms   = 10,
-        .recovery_rearm_min_ms         = 800,
-        .recovery_quiet_window_ms      = 600,
-        .recovery_quiet_range          = 15,
-        .recovery_quiet_slope          = 25,
-        .retouch_start_excess          = 15,
-        .retouch_anchor_start          = 15,
-        .retouch_anchor_min            = 10,
-        .retouch_slow_guard            = 10,
-        .retouch_area                  = 800,
-        .retouch_leak_per_ms           = 1,
-        .retouch_pending_timeout_ms    = 300,
-        .retouch_fast_excess           = 120,
-        .retouch_fast_rise_rate        = 1000,
-        .retouch_confirm_ms            = 30,
-        .provisional_guard             = 10,
-        .provisional_strong_excess     = 50,
-        .provisional_area              = 2600,
-        .provisional_leak_per_ms       = 1,
-        .provisional_cancel_excess     = 10,
-        .provisional_cancel_ms         = 60,
-        .provisional_timeout_ms        = 300,
+        .touch_jump              = 30,
+        .touch_jump_window_ms    = 5,
+        .touch_hold_delta        = 15,
+        .touch_validate_ms       = 20,
+        .provisional_timeout_ms  = 150,
+        .release_drop            = 50,
+        .release_drop_window_ms  = 5,
+        .release_confirm_ms      = 60,
+        .idle_shock_drop         = 50,
+        .recovery_min_ms         = 150,
+        .recovery_quiet_window_ms = 50,
+        .recovery_quiet_range    = 10,
+        .retouch_jump            = 15,
     };
+}
+
+static fsr_detector_output_t step(fsr_detector_t *detector,
+                                  uint32_t *now_ms,
+                                  int16_t reading,
+                                  bool motion_recent) {
+    (*now_ms)++;
+    return fsr_detector_step(detector, reading, *now_ms, motion_recent);
 }
 
 static fsr_detector_output_t step_for(fsr_detector_t *detector,
@@ -60,117 +39,207 @@ static fsr_detector_output_t step_for(fsr_detector_t *detector,
                                       bool motion_recent) {
     fsr_detector_output_t output = fsr_detector_output(detector);
     for (uint16_t i = 0; i < duration_ms; i++) {
-        (*now_ms)++;
-        output = fsr_detector_step(detector, reading, *now_ms, motion_recent);
+        output = step(detector, now_ms, reading, motion_recent);
     }
     return output;
 }
 
-static void touch(fsr_detector_t *detector, uint32_t *now_ms) {
+static void reset_detector(fsr_detector_t *detector, uint32_t *now_ms) {
+    fsr_detector_config_t config = test_config();
+    fsr_detector_init(detector, &config);
+    *now_ms = 1;
     fsr_detector_output_t output =
-        step_for(detector, now_ms, 3200, 40, false);
-    assert(output.touched);
-    assert(output.state == FSR_DETECTOR_TOUCHED);
-}
-
-static void release(fsr_detector_t *detector, uint32_t *now_ms) {
-    fsr_detector_output_t output =
-        step_for(detector, now_ms, 2600, 190, false);
+        fsr_detector_reset(detector, 3000, *now_ms);
     assert(!output.touched);
-    assert(output.state == FSR_DETECTOR_RECOVERY);
-}
-
-static void test_fast_touch_and_confirmed_release(void) {
-    fsr_detector_t detector;
-    fsr_detector_config_t config = test_config();
-    fsr_detector_init(&detector, &config);
-    uint32_t now_ms = 1;
-    fsr_detector_calibrate(&detector, 3000, now_ms);
-
-    touch(&detector, &now_ms);
-    fsr_detector_output_t output =
-        step_for(&detector, &now_ms, 3000, 100, false);
-    assert(output.touched);
-    assert(output.state == FSR_DETECTOR_RELEASING);
-
-    output = step_for(&detector, &now_ms, 3200, 5, false);
-    assert(output.touched);
-    assert(output.state == FSR_DETECTOR_TOUCHED);
-
-    release(&detector, &now_ms);
-    assert(fsr_detector_output(&detector).baseline == 3000);
-}
-
-static void test_release_undershoot_is_quarantined(void) {
-    fsr_detector_t detector;
-    fsr_detector_config_t config = test_config();
-    fsr_detector_init(&detector, &config);
-    uint32_t now_ms = 1;
-    fsr_detector_calibrate(&detector, 3000, now_ms);
-    touch(&detector, &now_ms);
-    release(&detector, &now_ms);
-
-    fsr_detector_output_t output =
-        step_for(&detector, &now_ms, 2600, 500, false);
-    assert(output.state == FSR_DETECTOR_RECOVERY);
-    assert(output.baseline == 3000);
-
-    for (int16_t reading = 2601; reading <= 3000; reading++) {
-        now_ms++;
-        output = fsr_detector_step(&detector, reading, now_ms, false);
-    }
-    output = step_for(&detector, &now_ms, 3000, 700, false);
     assert(output.state == FSR_DETECTOR_IDLE);
-    assert(output.baseline >= 2999 && output.baseline <= 3001);
 }
 
-static void test_provisional_retouch_is_bounded(void) {
-    fsr_detector_t detector;
-    fsr_detector_config_t config = test_config();
-    fsr_detector_init(&detector, &config);
-    uint32_t now_ms = 1;
-    fsr_detector_calibrate(&detector, 3000, now_ms);
-    touch(&detector, &now_ms);
-    release(&detector, &now_ms);
-    step_for(&detector, &now_ms, 3000, 150, false);
+static void confirm_touch(fsr_detector_t *detector, uint32_t *now_ms) {
+    fsr_detector_output_t output = step_for(detector, now_ms, 3040, 2, false);
+    assert(!output.touched);
+    assert(output.state == FSR_DETECTOR_PROVISIONAL_TOUCH);
 
-    bool saw_provisional = false;
-    for (uint16_t i = 0; i < 100; i++) {
-        now_ms++;
-        fsr_detector_output_t output =
-            fsr_detector_step(&detector, 3030, now_ms, true);
-        if (output.state == FSR_DETECTOR_PROVISIONAL_TOUCH) {
-            saw_provisional = true;
-            break;
-        }
-    }
-    assert(saw_provisional);
+    output = step_for(detector, now_ms, 3040, 20, false);
+    assert(output.touched);
+    assert(output.state == FSR_DETECTOR_TOUCHED);
+}
 
-    fsr_detector_output_t output =
-        step_for(&detector, &now_ms, 3000, 310, true);
+static void confirm_release(fsr_detector_t *detector, uint32_t *now_ms) {
+    fsr_detector_output_t output = step_for(detector, now_ms, 2980, 2, false);
+    assert(output.touched);
+    assert(output.state == FSR_DETECTOR_RELEASE_PENDING);
+
+    output = step_for(detector, now_ms, 2980, 60, false);
     assert(!output.touched);
     assert(output.state == FSR_DETECTOR_RECOVERY);
 }
 
-static void test_motion_without_fsr_evidence_never_touches(void) {
+static void test_fast_touch_requires_validation(void) {
     fsr_detector_t detector;
-    fsr_detector_config_t config = test_config();
-    fsr_detector_init(&detector, &config);
-    uint32_t now_ms = 1;
-    fsr_detector_calibrate(&detector, 3000, now_ms);
-    touch(&detector, &now_ms);
-    release(&detector, &now_ms);
+    uint32_t now_ms;
+    reset_detector(&detector, &now_ms);
 
     fsr_detector_output_t output =
-        step_for(&detector, &now_ms, 3000, 700, true);
+        step_for(&detector, &now_ms, 3040, 2, false);
     assert(!output.touched);
+    assert(output.state == FSR_DETECTOR_PROVISIONAL_TOUCH);
+
+    output = step_for(&detector, &now_ms, 3040, 19, false);
+    assert(!output.touched);
+    output = step(&detector, &now_ms, 3040, false);
+    assert(output.touched);
+    assert(output.state == FSR_DETECTOR_TOUCHED);
+}
+
+static void test_idle_negative_shock_quarantines_rebound(void) {
+    fsr_detector_t detector;
+    uint32_t now_ms;
+    reset_detector(&detector, &now_ms);
+    fsr_detector_reset(&detector, 3080, ++now_ms);
+
+    fsr_detector_output_t output =
+        step_for(&detector, &now_ms, 2962, 2, false);
+    assert(!output.touched);
+    assert(output.state == FSR_DETECTOR_RECOVERY);
+    assert(output.reason == FSR_DETECTOR_REASON_IDLE_SHOCK);
+
+    output = step_for(&detector, &now_ms, 3063, 30, false);
+    assert(!output.touched);
+    assert(output.state == FSR_DETECTOR_RECOVERY);
+}
+
+static void test_unvalidated_positive_edge_is_bounded(void) {
+    fsr_detector_t detector;
+    uint32_t now_ms;
+    reset_detector(&detector, &now_ms);
+
+    fsr_detector_output_t output =
+        step_for(&detector, &now_ms, 3040, 2, false);
+    assert(output.state == FSR_DETECTOR_PROVISIONAL_TOUCH);
+    assert(!output.touched);
+
+    step_for(&detector, &now_ms, 3000, 2, false);
+    output = step_for(&detector, &now_ms, 3000, 150, false);
+    assert(!output.touched);
+    assert(output.state == FSR_DETECTOR_RECOVERY);
+}
+
+static void test_contact_drop_rebound_rejects_release(void) {
+    fsr_detector_t detector;
+    uint32_t now_ms;
+    reset_detector(&detector, &now_ms);
+    confirm_touch(&detector, &now_ms);
+
+    fsr_detector_output_t output =
+        step_for(&detector, &now_ms, 2980, 2, false);
+    assert(output.touched);
+    assert(output.state == FSR_DETECTOR_RELEASE_PENDING);
+
+    step_for(&detector, &now_ms, 2980, 10, false);
+    output = step_for(&detector, &now_ms, 3030, 2, false);
+    assert(output.touched);
+    assert(output.state == FSR_DETECTOR_TOUCHED);
+    assert(output.reason == FSR_DETECTOR_REASON_RELEASE_REJECTED);
+}
+
+static void test_persistent_drop_confirms_release(void) {
+    fsr_detector_t detector;
+    uint32_t now_ms;
+    reset_detector(&detector, &now_ms);
+    confirm_touch(&detector, &now_ms);
+    confirm_release(&detector, &now_ms);
+}
+
+static void test_motion_does_not_block_release(void) {
+    fsr_detector_t detector;
+    uint32_t now_ms;
+    reset_detector(&detector, &now_ms);
+    confirm_touch(&detector, &now_ms);
+
+    fsr_detector_output_t output =
+        step_for(&detector, &now_ms, 2980, 2, true);
+    assert(output.touched);
+    assert(output.state == FSR_DETECTOR_RELEASE_PENDING);
+
+    output = step_for(&detector, &now_ms, 2980, 60, true);
+    assert(!output.touched);
+    assert(output.state == FSR_DETECTOR_RECOVERY);
+}
+
+static void test_recovery_retouch_requires_motion_and_edge(void) {
+    fsr_detector_t detector;
+    uint32_t now_ms;
+    reset_detector(&detector, &now_ms);
+    confirm_touch(&detector, &now_ms);
+    confirm_release(&detector, &now_ms);
+
+    fsr_detector_output_t output =
+        step_for(&detector, &now_ms, 3020, 2, false);
+    assert(!output.touched);
+    assert(output.state == FSR_DETECTOR_RECOVERY);
+
+    step_for(&detector, &now_ms, 2980, 6, false);
+    output = step_for(&detector, &now_ms, 3000, 2, true);
+    assert(!output.touched);
+    assert(output.state == FSR_DETECTOR_PROVISIONAL_TOUCH);
+    assert(output.reason == FSR_DETECTOR_REASON_RETOUCH_PROVISIONAL);
+
+    output = step_for(&detector, &now_ms, 3000, 20, true);
+    assert(output.touched);
+    assert(output.state == FSR_DETECTOR_TOUCHED);
+}
+
+static void test_quiet_recovery_rearms_idle(void) {
+    fsr_detector_t detector;
+    uint32_t now_ms;
+    reset_detector(&detector, &now_ms);
+    confirm_touch(&detector, &now_ms);
+    confirm_release(&detector, &now_ms);
+
+    fsr_detector_output_t output =
+        step_for(&detector, &now_ms, 3000, 150, false);
+    assert(!output.touched);
+    assert(output.state == FSR_DETECTOR_IDLE);
+    assert(output.reason == FSR_DETECTOR_REASON_RECOVERY_COMPLETE);
+}
+
+static void test_option_a_misses_gradual_light_touch(void) {
+    fsr_detector_t detector;
+    uint32_t now_ms;
+    reset_detector(&detector, &now_ms);
+
+    fsr_detector_output_t output = fsr_detector_output(&detector);
+    for (int16_t reading = 3002; reading <= 3020; reading += 2) {
+        output = step_for(&detector, &now_ms, reading, 10, true);
+    }
+    assert(!output.touched);
+    assert(output.state == FSR_DETECTOR_IDLE);
+}
+
+static void test_reset_forces_release(void) {
+    fsr_detector_t detector;
+    uint32_t now_ms;
+    reset_detector(&detector, &now_ms);
+    confirm_touch(&detector, &now_ms);
+
+    fsr_detector_output_t output =
+        fsr_detector_reset(&detector, 3040, ++now_ms);
+    assert(!output.touched);
+    assert(output.touched_changed);
+    assert(output.state == FSR_DETECTOR_IDLE);
 }
 
 int main(void) {
-    test_fast_touch_and_confirmed_release();
-    test_release_undershoot_is_quarantined();
-    test_provisional_retouch_is_bounded();
-    test_motion_without_fsr_evidence_never_touches();
+    test_fast_touch_requires_validation();
+    test_idle_negative_shock_quarantines_rebound();
+    test_unvalidated_positive_edge_is_bounded();
+    test_contact_drop_rebound_rejects_release();
+    test_persistent_drop_confirms_release();
+    test_motion_does_not_block_release();
+    test_recovery_retouch_requires_motion_and_edge();
+    test_quiet_recovery_rearms_idle();
+    test_option_a_misses_gradual_light_touch();
+    test_reset_forces_release();
     puts("fsr_detector_test: ok");
     return 0;
 }

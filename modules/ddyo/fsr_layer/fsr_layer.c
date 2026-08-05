@@ -17,30 +17,30 @@ ASSERT_COMMUNITY_MODULES_MIN_API_VERSION(1, 1, 0);
 #    endif
 
 static fsr_detector_t fsr_detector;
-static bool           fsr_detector_initialized                = false;
-static bool           fsr_touched                             = false;
-static bool           fsr_active                              = true;
-static bool           fsr_manual_calibration_pending          = false;
-static uint16_t       fsr_scan_timer                          = 0;
-static uint16_t       fsr_debug_timer                         = 0;
-static uint16_t       fsr_touch_threshold_combo_timer         = 0;
-static uint32_t       fsr_scan_count                          = 0;
-static uint32_t       fsr_scan_time_ms                        = 0;
-static uint32_t       fsr_touch_timer                         = 0;
-static int16_t        fsr_last_reading                        = 0;
-static int16_t        fsr_reference                           = 0;
-static int16_t        fsr_touch_threshold                     = FSR_THRESHOLD;
-static int16_t        fsr_touch_trigger                       = FSR_THRESHOLD;
-static int16_t        fsr_release_level                       = 0;
-static int16_t        fsr_recovery_prediction                 = 0;
-static int16_t        fsr_filtered                            = 0;
-static fsr_detector_state_t fsr_detector_state                = FSR_DETECTOR_IDLE;
-static int8_t         fsr_pending_touch_threshold_adjustment  = 0;
-static uint16_t       fsr_motion_accumulator                  = 0;
-static uint32_t       fsr_motion_window_started_ms            = 0;
-static uint32_t       fsr_last_motion_ms                      = 0;
-static int32_t        fsr_debug_motion_x                      = 0;
-static int32_t        fsr_debug_motion_y                      = 0;
+static bool fsr_detector_initialized               = false;
+static bool fsr_touched                            = false;
+static bool fsr_active                             = true;
+static bool fsr_manual_reset_pending               = false;
+static uint16_t fsr_scan_timer                     = 0;
+static uint16_t fsr_debug_timer                    = 0;
+static uint16_t fsr_touch_jump_combo_timer         = 0;
+static uint32_t fsr_scan_count                     = 0;
+static uint32_t fsr_scan_time_ms                   = 0;
+static uint32_t fsr_touch_timer                    = 0;
+static int16_t fsr_last_reading                    = 0;
+static int16_t fsr_filtered                        = 0;
+static int16_t fsr_anchor                          = 0;
+static int16_t fsr_rise                            = 0;
+static int16_t fsr_drop                            = 0;
+static int16_t fsr_quiet_range                     = 0;
+static int16_t fsr_touch_jump                      = FSR_TOUCH_JUMP;
+static fsr_detector_state_t fsr_detector_state     = FSR_DETECTOR_IDLE;
+static int8_t fsr_pending_touch_jump_adjustment    = 0;
+static uint16_t fsr_motion_accumulator             = 0;
+static uint32_t fsr_motion_window_started_ms       = 0;
+static uint32_t fsr_last_motion_ms                 = 0;
+static int32_t fsr_debug_motion_x                  = 0;
+static int32_t fsr_debug_motion_y                  = 0;
 
 static bool fsr_motion_recent(uint32_t now_ms);
 
@@ -76,7 +76,7 @@ static bool fsr_auto_mouse_bridge_enabled(void) {
 #    endif
 }
 
-static int16_t fsr_clamp_touch_threshold(int32_t value) {
+static int16_t fsr_clamp_touch_jump(int32_t value) {
     if (value < 1) {
         return 1;
     }
@@ -88,72 +88,42 @@ static int16_t fsr_clamp_touch_threshold(int32_t value) {
 
 static fsr_detector_config_t fsr_detector_config(void) {
     return (fsr_detector_config_t){
-        .touch_threshold                = fsr_touch_threshold,
-        .release_threshold              = FSR_RELEASE_THRESHOLD,
-        .shock_delta                    = FSR_SHOCK_DELTA,
-        .baseline_gate                  = FSR_BASELINE_GATE,
-        .baseline_alpha_per_mille       = FSR_BASELINE_ALPHA_PER_MILLE,
-        .baseline_up_rate               = FSR_BASELINE_UP_RATE,
-        .baseline_down_rate             = FSR_BASELINE_DOWN_RATE,
-        .slow_touch_guard               = FSR_SLOW_TOUCH_GUARD,
-        .slow_touch_area                = FSR_SLOW_TOUCH_AREA,
-        .slow_touch_leak_per_ms         = FSR_SLOW_TOUCH_LEAK_PER_MS,
-        .touch_fast_duration_ms         = FSR_TOUCH_FAST_DURATION_MS,
-        .touch_peak_decay_rate          = FSR_TOUCH_PEAK_DECAY_RATE,
-        .release_margin                 = FSR_RELEASE_MARGIN,
-        .release_drop                   = FSR_RELEASE_DROP,
-        .release_motion_min_excess      = FSR_RELEASE_MOTION_MIN_EXCESS,
-        .release_confirm_ms             = FSR_RELEASE_CONFIRM_MS,
-        .recovery_min_ms                = FSR_RECOVERY_MIN_MS,
-        .recovery_prediction_window_ms  = FSR_RECOVERY_PREDICTION_WINDOW_MS,
-        .recovery_max_slope             = FSR_RECOVERY_MAX_SLOPE,
-        .recovery_track_gate            = FSR_RECOVERY_TRACK_GATE,
-        .recovery_sample_interval_ms    = FSR_RECOVERY_SAMPLE_INTERVAL_MS,
-        .recovery_rearm_min_ms          = FSR_RECOVERY_REARM_MIN_MS,
-        .recovery_quiet_window_ms       = FSR_RECOVERY_QUIET_WINDOW_MS,
-        .recovery_quiet_range           = FSR_RECOVERY_QUIET_RANGE,
-        .recovery_quiet_slope           = FSR_RECOVERY_QUIET_SLOPE,
-        .retouch_start_excess           = FSR_RETOUCH_START_EXCESS,
-        .retouch_anchor_start           = FSR_RETOUCH_ANCHOR_START,
-        .retouch_anchor_min             = FSR_RETOUCH_ANCHOR_MIN,
-        .retouch_slow_guard             = FSR_RETOUCH_SLOW_GUARD,
-        .retouch_area                   = FSR_RETOUCH_AREA,
-        .retouch_leak_per_ms            = FSR_RETOUCH_LEAK_PER_MS,
-        .retouch_pending_timeout_ms     = FSR_RETOUCH_PENDING_TIMEOUT_MS,
-        .retouch_fast_excess            = FSR_RETOUCH_FAST_EXCESS,
-        .retouch_fast_rise_rate         = FSR_RETOUCH_FAST_RISE_RATE,
-        .retouch_confirm_ms             = FSR_RETOUCH_CONFIRM_MS,
-        .provisional_guard              = FSR_PROVISIONAL_GUARD,
-        .provisional_strong_excess      = FSR_PROVISIONAL_STRONG_EXCESS,
-        .provisional_area               = FSR_PROVISIONAL_AREA,
-        .provisional_leak_per_ms        = FSR_PROVISIONAL_LEAK_PER_MS,
-        .provisional_cancel_excess      = FSR_PROVISIONAL_CANCEL_EXCESS,
-        .provisional_cancel_ms          = FSR_PROVISIONAL_CANCEL_MS,
-        .provisional_timeout_ms         = FSR_PROVISIONAL_TIMEOUT_MS,
+        .touch_jump              = fsr_touch_jump,
+        .touch_jump_window_ms    = FSR_TOUCH_JUMP_WINDOW_MS,
+        .touch_hold_delta        = FSR_TOUCH_HOLD_DELTA,
+        .touch_validate_ms       = FSR_TOUCH_VALIDATE_MS,
+        .provisional_timeout_ms  = FSR_PROVISIONAL_TIMEOUT_MS,
+        .release_drop            = FSR_RELEASE_DROP,
+        .release_drop_window_ms  = FSR_RELEASE_DROP_WINDOW_MS,
+        .release_confirm_ms      = FSR_RELEASE_CONFIRM_MS,
+        .idle_shock_drop         = FSR_IDLE_SHOCK_DROP,
+        .recovery_min_ms         = FSR_RECOVERY_MIN_MS,
+        .recovery_quiet_window_ms = FSR_RECOVERY_QUIET_WINDOW_MS,
+        .recovery_quiet_range    = FSR_RECOVERY_QUIET_RANGE,
+        .retouch_jump            = FSR_RETOUCH_JUMP,
     };
 }
 
 static void fsr_sync_detector_output(fsr_detector_output_t output) {
-    fsr_touched             = output.touched;
-    fsr_reference           = output.baseline;
-    fsr_touch_trigger       = output.touch_trigger;
-    fsr_release_level       = output.release_level;
-    fsr_recovery_prediction = output.recovery_prediction;
-    fsr_filtered            = output.filtered;
-    fsr_detector_state      = output.state;
+    fsr_touched        = output.touched;
+    fsr_filtered       = output.filtered;
+    fsr_anchor         = output.anchor;
+    fsr_rise           = output.rise;
+    fsr_drop           = output.drop;
+    fsr_quiet_range    = output.quiet_range;
+    fsr_detector_state = output.state;
 }
 
-static fsr_detector_output_t fsr_calibrate(int16_t reading, const char *reason) {
+static fsr_detector_output_t fsr_reset_detector(int16_t reading,
+                                                const char *reason) {
     fsr_detector_output_t output =
-        fsr_detector_calibrate(&fsr_detector, reading, fsr_scan_time_ms);
+        fsr_detector_reset(&fsr_detector, reading, fsr_scan_time_ms);
     fsr_detector_initialized = true;
     fsr_touch_timer          = 0;
     fsr_sync_detector_output(output);
-    dprintf("FSR CALIBRATION scan:%lu t_ms:%lu mode:%s baseline:%d "
-            "trigger:%d\n",
+    dprintf("FSR RESET scan:%lu t_ms:%lu mode:%s reading:%d\n",
             (unsigned long)fsr_scan_count,
-            (unsigned long)fsr_scan_time_ms, reason, fsr_reference,
-            fsr_touch_trigger);
+            (unsigned long)fsr_scan_time_ms, reason, reading);
     return output;
 }
 
@@ -161,46 +131,46 @@ static void fsr_log_status(const char *reason) {
     dprintf("FSR status scan:%lu t_ms:%lu [%s]\n",
             (unsigned long)fsr_scan_count, (unsigned long)timer_read32(),
             reason);
-    dprintf("  reading:%d baseline:%d trigger:%d touched:%d layer_on:%d "
-            "active:%d state:%s filtered:%d release_level:%d prediction:%d "
-            "motion_x:%ld motion_y:%ld motion_recent:%d touch_threshold:%d\n",
-            fsr_last_reading, fsr_reference, fsr_touch_trigger, fsr_touched,
-            fsr_mouse_layer_on(), fsr_active,
-            fsr_detector_state_name(fsr_detector_state), fsr_filtered,
-            fsr_release_level, fsr_recovery_prediction,
+    dprintf("  reading:%d filtered:%d rise:%d drop:%d anchor:%d touched:%d "
+            "layer_on:%d active:%d state:%s quiet_range:%d motion_x:%ld "
+            "motion_y:%ld motion_recent:%d touch_jump:%d\n",
+            fsr_last_reading, fsr_filtered, fsr_rise, fsr_drop, fsr_anchor,
+            fsr_touched, fsr_mouse_layer_on(), fsr_active,
+            fsr_detector_state_name(fsr_detector_state), fsr_quiet_range,
             (long)fsr_debug_motion_x, (long)fsr_debug_motion_y,
-            fsr_motion_recent(timer_read32()), fsr_touch_threshold);
+            fsr_motion_recent(timer_read32()), fsr_touch_jump);
     dprintf("  config scan_interval_ms:%d debug_interval_ms:%d "
-            "touch_duration_ms:%d release_confirm_ms:%d "
-            "recovery_rearm_ms:%d provisional_timeout_ms:%d "
-            "motion_threshold:%d motion_window_ms:%d touch_timeout_seconds:%d "
+            "touch_window_ms:%d touch_validate_ms:%d release_window_ms:%d "
+            "release_confirm_ms:%d recovery_min_ms:%d quiet_window_ms:%d "
+            "motion_energy:%d motion_window_ms:%d touch_timeout_seconds:%d "
             "mouse_layer:%d auto_mouse_bridge:%d\n",
             FSR_SCAN_INTERVAL_MS, FSR_DEBUG_INTERVAL_MS,
-            FSR_TOUCH_FAST_DURATION_MS, FSR_RELEASE_CONFIRM_MS,
-            FSR_RECOVERY_REARM_MIN_MS, FSR_PROVISIONAL_TIMEOUT_MS,
-            FSR_MOTION_THRESHOLD, FSR_MOTION_WINDOW_MS,
+            FSR_TOUCH_JUMP_WINDOW_MS, FSR_TOUCH_VALIDATE_MS,
+            FSR_RELEASE_DROP_WINDOW_MS, FSR_RELEASE_CONFIRM_MS,
+            FSR_RECOVERY_MIN_MS, FSR_RECOVERY_QUIET_WINDOW_MS,
+            FSR_RETOUCH_MOTION_ENERGY, FSR_RETOUCH_MOTION_WINDOW_MS,
             FSR_TOUCH_TIMEOUT_SECONDS, fsr_mouse_layer(),
             fsr_auto_mouse_bridge_enabled());
 }
 
-static void fsr_type_touch_threshold(void) {
+static void fsr_type_touch_jump(void) {
 #    ifdef SEND_STRING_ENABLE
-    const char *threshold = get_u16_str((uint16_t)fsr_touch_threshold, ' ');
-    while (*threshold == ' ') {
-        threshold++;
+    const char *value = get_u16_str((uint16_t)fsr_touch_jump, ' ');
+    while (*value == ' ') {
+        value++;
     }
-    send_string(threshold);
+    send_string(value);
 #    endif
 }
 
-static void fsr_report_touch_threshold(void) {
-    fsr_log_status("touch threshold combo");
-    fsr_type_touch_threshold();
+static void fsr_report_touch_jump(void) {
+    fsr_log_status("touch jump combo");
+    fsr_type_touch_jump();
 }
 
-static void fsr_request_manual_calibration(void) {
+static void fsr_request_manual_reset(void) {
     if (fsr_touched || fsr_mouse_layer_on()) {
-        dprintf("FSR CALIBRATION scan:%lu t_ms:%lu manual override releasing "
+        dprintf("FSR RESET scan:%lu t_ms:%lu manual override releasing "
                 "active touch\n",
                 (unsigned long)fsr_scan_count,
                 (unsigned long)timer_read32());
@@ -208,94 +178,87 @@ static void fsr_request_manual_calibration(void) {
 
     if (fsr_detector_initialized) {
         fsr_scan_time_ms = timer_read32();
-        fsr_calibrate(fsr_last_reading, "manual");
+        fsr_reset_detector(fsr_last_reading, "manual");
         return;
     }
 
-    fsr_touched                    = false;
-    fsr_touch_timer                = 0;
-    fsr_manual_calibration_pending = true;
-    dprintf("FSR CALIBRATION scan:%lu t_ms:%lu requested; stay idle and do "
-            "not touch until the next %dms sensor scan\n",
+    fsr_touched              = false;
+    fsr_touch_timer          = 0;
+    fsr_manual_reset_pending = true;
+    dprintf("FSR RESET scan:%lu t_ms:%lu requested; waiting for next %dms "
+            "sensor scan\n",
             (unsigned long)fsr_scan_count, (unsigned long)timer_read32(),
             FSR_SCAN_INTERVAL_MS);
 }
 
-static void fsr_apply_touch_threshold_adjustment(int8_t direction) {
-    int16_t previous    = fsr_touch_threshold;
-    fsr_touch_threshold = fsr_clamp_touch_threshold(
-        (int32_t)fsr_touch_threshold +
+static void fsr_apply_touch_jump_adjustment(int8_t direction) {
+    int16_t previous = fsr_touch_jump;
+    fsr_touch_jump = fsr_clamp_touch_jump(
+        (int32_t)fsr_touch_jump +
         ((int32_t)direction * FSR_DYNAMIC_THRESHOLD_STEP));
-    if (fsr_touch_threshold == previous) {
+    if (fsr_touch_jump == previous) {
         return;
     }
 
-    fsr_detector_set_touch_threshold(&fsr_detector, fsr_touch_threshold);
-    if (fsr_detector_initialized) {
-        fsr_sync_detector_output(fsr_detector_output(&fsr_detector));
-    }
-    dprintf("FSR threshold scan:%lu t_ms:%lu touch_threshold:%d->%d "
-            "touch_trigger:%d\n",
+    fsr_detector_set_touch_jump(&fsr_detector, fsr_touch_jump);
+    dprintf("FSR touch jump scan:%lu t_ms:%lu touch_jump:%d->%d\n",
             (unsigned long)fsr_scan_count, (unsigned long)timer_read32(),
-            previous, fsr_touch_threshold, fsr_touch_trigger);
+            previous, fsr_touch_jump);
 }
 
-static void fsr_flush_touch_threshold_adjustment(void) {
-    if (fsr_pending_touch_threshold_adjustment != 0 &&
-        timer_elapsed(fsr_touch_threshold_combo_timer) >
+static void fsr_flush_touch_jump_adjustment(void) {
+    if (fsr_pending_touch_jump_adjustment != 0 &&
+        timer_elapsed(fsr_touch_jump_combo_timer) >
             FSR_DYNAMIC_THRESHOLD_COMBO_MS) {
-        int8_t direction = fsr_pending_touch_threshold_adjustment;
-        fsr_pending_touch_threshold_adjustment = 0;
-        fsr_apply_touch_threshold_adjustment(direction);
+        int8_t direction = fsr_pending_touch_jump_adjustment;
+        fsr_pending_touch_jump_adjustment = 0;
+        fsr_apply_touch_jump_adjustment(direction);
     }
 }
 
-static void fsr_queue_touch_threshold_adjustment(int8_t direction) {
-    if (fsr_pending_touch_threshold_adjustment != 0) {
-        if (fsr_pending_touch_threshold_adjustment == -direction &&
-            timer_elapsed(fsr_touch_threshold_combo_timer) <=
+static void fsr_queue_touch_jump_adjustment(int8_t direction) {
+    if (fsr_pending_touch_jump_adjustment != 0) {
+        if (fsr_pending_touch_jump_adjustment == -direction &&
+            timer_elapsed(fsr_touch_jump_combo_timer) <=
                 FSR_DYNAMIC_THRESHOLD_COMBO_MS) {
-            fsr_pending_touch_threshold_adjustment = 0;
-            fsr_report_touch_threshold();
+            fsr_pending_touch_jump_adjustment = 0;
+            fsr_report_touch_jump();
             return;
         }
-        fsr_apply_touch_threshold_adjustment(
-            fsr_pending_touch_threshold_adjustment);
+        fsr_apply_touch_jump_adjustment(fsr_pending_touch_jump_adjustment);
     }
 
-    fsr_pending_touch_threshold_adjustment = direction;
-    fsr_touch_threshold_combo_timer        = timer_read();
+    fsr_pending_touch_jump_adjustment = direction;
+    fsr_touch_jump_combo_timer        = timer_read();
 }
 
-static void fsr_debug_log(int16_t reading,
-                          fsr_detector_output_t output) {
-    const char *event = "";
+static void fsr_debug_log(int16_t reading, fsr_detector_output_t output) {
+    const char *event = "SAMPLE";
     if (output.touched_changed) {
-        event = output.touched ? " TOUCH" : " RELEASE";
+        event = output.touched ? "TOUCH" : "RELEASE";
     } else if (output.state_changed) {
-        event = " STATE";
+        event = "STATE";
     }
 
-    dprintf("FSR%s scan:%lu t_ms:%lu reading:%d baseline:%d trigger:%d "
-            "touched:%d layer_on:%d active:%d state:%s filtered:%d "
-            "release_level:%d prediction:%d motion_x:%ld motion_y:%ld "
-            "motion_recent:%d touch_threshold:%d reason:%s\n",
+    dprintf("FSR %-7s scan:%10lu t_ms:%10lu reading:%4d filtered:%4d "
+            "rise:%4d drop:%4d anchor:%4d touched:%1d layer_on:%1d "
+            "active:%1d state:%-15s quiet_range:%3d motion_x:%6ld "
+            "motion_y:%6ld motion_recent:%1d touch_jump:%4d reason:%-20s\n",
             event, (unsigned long)fsr_scan_count,
-            (unsigned long)fsr_scan_time_ms, reading, fsr_reference,
-            fsr_touch_trigger, fsr_touched, fsr_mouse_layer_on(), fsr_active,
-            fsr_detector_state_name(fsr_detector_state), fsr_filtered,
-            fsr_release_level, fsr_recovery_prediction,
+            (unsigned long)fsr_scan_time_ms, reading, fsr_filtered, fsr_rise,
+            fsr_drop, fsr_anchor, fsr_touched, fsr_mouse_layer_on(), fsr_active,
+            fsr_detector_state_name(fsr_detector_state), fsr_quiet_range,
             (long)fsr_debug_motion_x, (long)fsr_debug_motion_y,
-            fsr_motion_recent(fsr_scan_time_ms), fsr_touch_threshold,
+            fsr_motion_recent(fsr_scan_time_ms), fsr_touch_jump,
             fsr_detector_reason_name(output.reason));
     fsr_debug_motion_x = 0;
     fsr_debug_motion_y = 0;
 }
 
 static bool fsr_motion_recent(uint32_t now_ms) {
-#    if FSR_MOTION_THRESHOLD > 0
+#    if FSR_RETOUCH_MOTION_ENERGY > 0
     return fsr_last_motion_ms != 0 &&
-           now_ms - fsr_last_motion_ms <= FSR_MOTION_WINDOW_MS;
+           now_ms - fsr_last_motion_ms <= FSR_RETOUCH_MOTION_WINDOW_MS;
 #    else
     (void)now_ms;
     return false;
@@ -308,11 +271,11 @@ static void fsr_record_motion(report_mouse_t report) {
     }
     fsr_debug_motion_x += report.x;
     fsr_debug_motion_y += report.y;
-#    if FSR_MOTION_THRESHOLD > 0
+#    if FSR_RETOUCH_MOTION_ENERGY > 0
     uint32_t now_ms = timer_read32();
     if (fsr_motion_window_started_ms == 0 ||
         timer_elapsed32(fsr_motion_window_started_ms) >
-            FSR_MOTION_ACCUMULATION_MS) {
+            FSR_RETOUCH_MOTION_ACCUMULATION_MS) {
         fsr_motion_window_started_ms = now_ms;
         fsr_motion_accumulator       = 0;
     }
@@ -326,7 +289,7 @@ static void fsr_record_motion(report_mouse_t report) {
     } else {
         fsr_motion_accumulator += movement;
     }
-    if (fsr_motion_accumulator >= FSR_MOTION_THRESHOLD) {
+    if (fsr_motion_accumulator >= FSR_RETOUCH_MOTION_ENERGY) {
         fsr_last_motion_ms           = now_ms;
         fsr_motion_window_started_ms = now_ms;
         fsr_motion_accumulator       = 0;
@@ -386,27 +349,27 @@ bool process_record_fsr_layer(uint16_t keycode, keyrecord_t *record) {
     switch (keycode) {
         case FSR_CAL:
             if (record->event.pressed) {
-                fsr_request_manual_calibration();
+                fsr_request_manual_reset();
             }
             return false;
         case FSR_THRESHOLD_DOWN:
             if (record->event.pressed) {
-                fsr_queue_touch_threshold_adjustment(-1);
+                fsr_queue_touch_jump_adjustment(-1);
             }
             return false;
         case FSR_THRESHOLD_UP:
             if (record->event.pressed) {
-                fsr_queue_touch_threshold_adjustment(1);
+                fsr_queue_touch_jump_adjustment(1);
             }
             return false;
         case FSR_TOG:
             if (record->event.pressed) {
                 fsr_active = !fsr_active;
-                fsr_pending_touch_threshold_adjustment = 0;
-                fsr_manual_calibration_pending         = false;
-                fsr_detector_initialized               = false;
-                fsr_touched                            = false;
-                fsr_touch_timer                        = 0;
+                fsr_pending_touch_jump_adjustment = 0;
+                fsr_manual_reset_pending          = false;
+                fsr_detector_initialized          = false;
+                fsr_touched                       = false;
+                fsr_touch_timer                   = 0;
                 fsr_detector_config_t config = fsr_detector_config();
                 fsr_detector_init(&fsr_detector, &config);
                 dprintf("FSR scan:%lu t_ms:%lu %s\n",
@@ -429,7 +392,7 @@ void housekeeping_task_fsr_layer(void) {
         return;
     }
 
-    fsr_flush_touch_threshold_adjustment();
+    fsr_flush_touch_jump_adjustment();
     if (!fsr_active) {
         fsr_touched = false;
         return;
@@ -447,25 +410,17 @@ void housekeeping_task_fsr_layer(void) {
     fsr_last_reading = reading;
 
     fsr_detector_output_t output;
-    if (fsr_manual_calibration_pending) {
-        fsr_manual_calibration_pending = false;
-        output = fsr_calibrate(reading, "manual");
+    if (fsr_manual_reset_pending) {
+        fsr_manual_reset_pending = false;
+        output = fsr_reset_detector(reading, "manual");
     } else if (!fsr_detector_initialized) {
-        output = fsr_calibrate(reading, "connect");
+        output = fsr_reset_detector(reading, "connect");
     } else {
         output = fsr_detector_step(&fsr_detector, reading, fsr_scan_time_ms,
                                    fsr_motion_recent(fsr_scan_time_ms));
         fsr_sync_detector_output(output);
         if (output.touched_changed) {
             fsr_touch_timer = output.touched ? fsr_scan_time_ms : 0;
-        }
-
-        if (output.reason == FSR_DETECTOR_REASON_RECOVERY_COMPLETE) {
-            dprintf("FSR CALIBRATION scan:%lu t_ms:%lu mode:auto baseline:%d "
-                    "trigger:%d\n",
-                    (unsigned long)fsr_scan_count,
-                    (unsigned long)fsr_scan_time_ms, fsr_reference,
-                    fsr_touch_trigger);
         }
     }
 
@@ -474,14 +429,11 @@ void housekeeping_task_fsr_layer(void) {
         uint32_t timeout_ms = (uint32_t)FSR_TOUCH_TIMEOUT_SECONDS * 1000UL;
         if (timer_elapsed32(fsr_touch_timer) >= timeout_ms) {
             dprintf("FSR WARNING scan:%lu t_ms:%lu touch_timeout:%ds; "
-                    "calibrating and forcing release\n",
+                    "resetting detector and forcing release\n",
                     (unsigned long)fsr_scan_count,
                     (unsigned long)fsr_scan_time_ms,
                     FSR_TOUCH_TIMEOUT_SECONDS);
-            bool was_touched = fsr_touched;
-            output           = fsr_calibrate(reading, "timeout");
-            output.touched_changed = was_touched;
-            output.state_changed   = true;
+            output = fsr_reset_detector(reading, "timeout");
         }
     }
 #    endif
