@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Inspect and edit live FSR detector settings and every Atlas clean-slate experiment configuration." />
+    <title>FSR Sentinel</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>FSR Sentinel</h1>
+        <p class="lede">Live firmware controls and the complete clean-slate experiment catalogue.</p>
+        <p class="hardware-note">
+          GP26: three parallel RP-C5ST-0.1G sensors under the trackball.
+          Optional GP28 FSR400 thumb witness is off unless firmware defines
+          <code>FSR_WITNESS_ENABLE</code>.
+        </p>
+      </header>
+
+      <section class="panel" aria-labelledby="device-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Keyboard</p>
+            <h2 id="device-title">Live firmware algorithms</h2>
+          </div>
+          <span id="installed-count" class="badge">4 in this checkout</span>
+        </div>
+        <p class="section-copy">
+          Device-discovered algorithms. Changes apply to RAM immediately and reset the detector.
+        </p>
+        <div class="toolbar">
+        <button type="button" id="connect">Connect</button>
+        <label class="algorithm-picker" for="algorithm">
+          Algorithm
+          <select id="algorithm" disabled></select>
+        </label>
+        <button type="button" id="refresh" disabled>Refresh</button>
+        <button type="button" id="reset" disabled>Reset defaults</button>
+        <span id="status" class="status" aria-live="polite">Disconnected</span>
+        </div>
+        <p id="algorithm-help" class="algorithm-help" hidden></p>
+
+        <div id="meta" class="meta" hidden>
+        <span id="meta-version"></span>
+        <span id="meta-count"></span>
+        <span id="meta-device"></span>
+        </div>
+
+        <div id="params" class="params" aria-live="polite"></div>
+
+        <p class="note">
+        Connect the USB cable to the FSR (trackball) half. Chrome / Edge
+        required. Values apply immediately and are written to that half’s
+        EEPROM about 0.5s after the last change (survives reboot).
+        </p>
+      </section>
+
+      <section class="panel catalog" aria-labelledby="catalog-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Analysis</p>
+            <h2 id="catalog-title">Experiment catalogue</h2>
+          </div>
+          <span class="badge accent">344,076 final configurations</span>
+        </div>
+        <p class="section-copy">
+          Browse every canonical Atlas v3 row, inspect its frozen metrics, and edit every
+          detector, front-end, cadence, motion, gap, and family parameter.
+        </p>
+        <div class="catalog-loaders">
+          <button type="button" id="catalog-load">Load final Atlas v3 run</button>
+          <label class="file-button">
+            Load other run CSVs
+            <input id="catalog-files" type="file" accept=".csv,text/csv" multiple />
+          </label>
+          <span id="catalog-status" class="status" aria-live="polite">Not loaded</span>
+        </div>
+        <p id="catalog-summary" class="catalog-summary"></p>
+
+        <fieldset id="catalog-filters" class="catalog-filters" disabled>
+          <label>Candidate ID <input id="catalog-id" type="search" inputmode="numeric" placeholder="222903" /></label>
+          <label>Family <select id="catalog-family"><option value="">All families</option></select></label>
+          <label>Front end <select id="catalog-frontend"><option value="">All frontends</option></select></label>
+          <label>Sort <select id="catalog-sort">
+            <option value="id">Candidate ID</option>
+            <option value="jointRecall">Joint recall</option>
+            <option value="jointCoverage">Joint coverage</option>
+            <option value="precision">Event precision</option>
+          </select></label>
+          <label class="checkbox"><input id="catalog-full-gate" type="checkbox" /> Full-gate passes only</label>
+        </fieldset>
+
+        <div class="table-scroll">
+          <table>
+            <thead><tr>
+              <th>Candidate</th><th>Family</th><th>Front end</th>
+              <th>Touch cov.</th><th>Release cov.</th><th>Contact recall</th>
+              <th>Release recall</th><th>Precision</th>
+            </tr></thead>
+            <tbody id="catalog-body"></tbody>
+          </table>
+        </div>
+        <div class="pager">
+          <button type="button" id="catalog-previous" disabled>Previous</button>
+          <span id="catalog-page">Load a catalogue to begin</span>
+          <button type="button" id="catalog-next" disabled>Next</button>
+        </div>
+
+        <section id="catalog-editor" class="editor" hidden aria-labelledby="catalog-editor-title">
+          <div class="section-heading compact">
+            <div>
+              <p class="eyebrow">Editable copy</p>
+              <h3 id="catalog-editor-title"></h3>
+            </div>
+            <div class="editor-actions">
+              <button type="button" id="catalog-reset">Reset edits</button>
+              <button type="button" id="catalog-apply">Apply to keyboard</button>
+              <button type="button" id="catalog-copy">Copy JSON</button>
+              <button type="button" id="catalog-download">Download JSON</button>
+            </div>
+          </div>
+          <p id="catalog-editor-note" class="editor-note"></p>
+          <div id="catalog-editor-fields" class="editor-fields"></div>
+        </section>
+      </section>
+    </main>
+    <script type="module" src="app.js"></script>
+    <script type="module" src="catalog.mjs"></script>
+  </body>
+</html>

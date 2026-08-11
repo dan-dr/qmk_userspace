@@ -14,7 +14,8 @@ The `ddyo` keymap adapts an older Elite-C Charybdis shield to a Sea-Picro/Splink
 - When changing `keyboards/bastardkb/charybdis/4x6/keymaps/ddyo/keymap.c`, ask whether matching changes should also be made in the Argos keymap.
 - Custom left/right matrix maps use the bottom GP12-GP16 pins, freeing GP26 for the optional FSR and GP21 for trackball CS.
 - Handedness on GP27 and USB VBUS detection on GP19.
-- The optional GP26 FSR has a baseline-free edge detector, recovery state machine, configurable touch jump, and console diagnostics.
+- The optional GP26 FSR uses selectable Sentinel detectors (v1–v3, Atlas) with console diagnostics.
+- Optional GP28 thumb witness is off by default (`FSR_WITNESS_ENABLE` to turn on).
 - Elite-C pin names map to the RP2040 controller so the old shield wiring still works.
 - Auto Mouse, precision, drag-scroll, and DPI state come from BastardKB's pointing-device module.
 
@@ -23,87 +24,68 @@ The `ddyo` keymap adapts an older Elite-C Charybdis shield to a Sea-Picro/Splink
 Pinned as Git submodules:
 
 - [`modules/bastardkb`](https://github.com/dan-dr/qmk_modules), containing BastardKB's Argos and pointing-device modules plus Dan's external VIA dispatch guard
-- `modules/ddyo/fsr_layer`, optional baseline-free FSR touch input with a QMK Auto Mouse bridge
+- `modules/ddyo/fsr_layer`, optional FSR Sentinel touch input with a QMK Auto Mouse bridge
 - [`srwi/keypeek_layer_notify`](https://github.com/srwi/qmk-modules/tree/master/keypeek_layer_notify)
 
 ## FSR layer
 
-The FSR is sampled every 1 ms and logs every 20 ms plus state transitions. A
-median-of-three filter prevents one noisy ADC sample from creating a negative
-edge and an immediate positive rebound. All windows use elapsed milliseconds,
-not sample counts. The current hardware's ADC value rises under touch.
+The keymap boots with **FSR Sentinel v1** as its touch detector. Its technical
+evidence identifier remains `run7-provisional-v1`. WebHID can switch at runtime
+to the v2 signal envelope, v3 motion-assisted envelope, or experimental
+FSR Atlas Phase v1. Every selection or parameter change resets state and forces
+release; reboot returns to v1. The selected Sentinel drives `is_fsr_touched()`
+plus QMK Auto Mouse. V1–v3 use an approximately 20 ms observation cadence;
+Atlas uses its editable 1-to-20 ms cadence. See
+[`modules/ddyo/fsr_layer/README.md`](modules/ddyo/fsr_layer/README.md) for
+parameters, evidence limits, resistor-tuning guidance, and rollback.
 
-There is no calibrated or continuously learned baseline. Touch and release use
-the minimum or maximum from their preceding 5 ms windows as event-local anchors:
+The FSR is sampled every 1 ms. The current keymap emits compact CSV every scan;
+the non-compact mode buffers samples and flushes on a configurable cadence.
+Each algorithm applies its own front-end filtering (median-of-three for v1–v3;
+selectable for Atlas). The current hardware's ADC value rises under touch.
 
-- touch candidate: at least `FSR_TOUCH_JUMP` above the recent minimum
-- release candidate: at least `FSR_RELEASE_DROP` below the recent maximum
-- idle shock: a negative edge of `FSR_IDLE_SHOCK_DROP` enters recovery before
-  its positive rebound can be interpreted as touch
-
-The detector states are:
-
-- `idle`: watches for a positive touch edge or a negative shock.
-- `provisional`: requires the signal to remain at least
-  `FSR_TOUCH_HOLD_DELTA` above its local anchor for `FSR_TOUCH_VALIDATE_MS`.
-  It times out after `FSR_PROVISIONAL_TIMEOUT_MS` without activating.
-- `touched`: confirmed contact; a large negative edge begins release checking.
-- `release_pending`: keeps logical touch active for `FSR_RELEASE_CONFIRM_MS`.
-  A quick return near the pre-drop level rejects the release.
-- `recovery`: ignores ordinary rebound. A re-touch needs both a new FSR edge and
-  recent real trackball movement. Normal idle detection returns only after the
-  minimum recovery time and a quiet 50 ms ADC window.
-
-This is the intentionally simple fast-edge strategy. It has no slow-rise path.
-The synchronized recording showed two extremely gradual, low-confidence
-contacts whose largest 20 ms increments were only four and six ADC counts; they
-are accepted misses for now. The checked-in values are initial hardware-test
-parameters, not universal FSR constants.
-
-`FSR_CAL` is now an explicit detector reset, not a calibration. It releases any
-logical touch and seeds the median filter and edge history from the current
-reading.
+`FSR_CAL` is an explicit reset, not a calibration. It releases active Sentinel
+touch and reinitializes the runtime.
 
 If a touch remains active for `FSR_TOUCH_TIMEOUT_SECONDS`, the module prints a
-warning, resets the detector from the current reading, and forces an FSR
+warning, resets the Sentinel from the current reading, and forces an FSR
 release. QMK then applies its normal Auto Mouse timeout. Set the timeout to 0 or
 lower to disable this recovery, although keeping it enabled is highly
 recommended.
 
-- `FSR_THRESHOLD_DOWN` / `FSRTHDN`: decrease the runtime touch jump by
-  `FSR_DYNAMIC_THRESHOLD_STEP`
-- `FSR_THRESHOLD_UP` / `FSRTHUP`: increase the runtime touch jump by
-  `FSR_DYNAMIC_THRESHOLD_STEP`
-- Activate threshold down and up within `FSR_DYNAMIC_THRESHOLD_COMBO_MS` to print
-  status and type the current touch jump without changing it
+- `FSR_CAL` / `FSRCAL`: reset Sentinel and force release
 - `FSR_TOG` / `FSRTOG`: toggle FSR scanning
 
-Runtime changes are not persisted and return to `FSR_TOUCH_JUMP` when the
-keyboard restarts.
+Live algorithm and parameter edits persist in the FSR/trackball half’s EEPROM
+(debounced ~0.5s after the last change) and restore on reboot, including the
+last selected algorithm. Tune them with
+[`tools/fsr-sentinel-web`](tools/fsr-sentinel-web).
 
-With `FSR_MOUSE_LAYER` defined, computed FSR touch is the sole activation signal
-for QMK Auto Mouse. The module observes pointing reports before Auto Mouse
-debounce, but uses movement only as supporting recovery evidence. QMK keeps the
-layer active while the FSR remains touched, lets configured mouse keys keep it
-active afterward, and then removes it after `AUTO_MOUSE_TIME` or an eligible
-normal key. The current keymap uses a 300 ms hold and 5 ms Auto Mouse debounce.
-The FSR module does not call `layer_on()` or `layer_off()` itself.
+With `FSR_MOUSE_LAYER` defined, `is_fsr_touched()` is the sole activation signal
+for QMK Auto Mouse. The module observes pointing reports so motion-aware
+algorithms (v3, Atlas) can use trackball deltas. QMK keeps the layer active
+while the FSR remains touched, lets configured mouse keys keep it active
+afterward, and then removes it after `AUTO_MOUSE_TIME` or an eligible normal
+key. The current keymap uses a 300 ms hold and 5 ms Auto Mouse debounce. The
+FSR module does not call `layer_on()` or `layer_off()` itself.
 
 Leave `FSR_MOUSE_LAYER` undefined to disable the bridge and use
 `is_fsr_touched()` for custom behavior. On a split keyboard, that state is not
 currently transported from the sensor half to the master; this keymap assumes
 the right sensor half is the master.
 
-For a synchronized Borumi recording, run `mise run capture-fsr`. Once QMK
-Console connects, start Borumi with the iPhone feed, terminal, and system audio,
-then press Enter. The command shows and saves each fresh console line with a
-Mac `host_ms` prefix, while the firmware includes its `scan` counter and
-`t_ms`. Distinct start and end tone patterns accompany matching `SYNC` lines.
-The visible `SYNC` line and its `host_ms` are the authoritative alignment
-anchor. Each individual sound also gets a `SYNC_BEEP` line with its host launch
-time, making every beep visible in the terminal, raw log, and `sync-events.csv`.
-Press Ctrl-C once to record the end marker and finish cleanly. Captures are
-written below `fsr-recordings/<date>-video-run<n>/`.
+For a synchronized Borumi recording, run `mise run capture-fsr`. Full field
+docs and capture steps are in
+[`modules/ddyo/fsr_layer/LOGGING.md`](modules/ddyo/fsr_layer/LOGGING.md).
+
+## FSR tools
+
+- [`tools/fsr-sentinel-web`](tools/fsr-sentinel-web) — live algorithm/param UI (WebHID); settings persist in EEPROM on the FSR half
+- [`tools/fsr-normalize`](tools/fsr-normalize) — console log → CSV normalizer
+- [`tools/fsr-sentinel-lab`](tools/fsr-sentinel-lab) — offline v2/v3 search/replay (Codex 2026-08-06)
+- [`tools/fsr-replay`](tools/fsr-replay) — early edge-detector replay harness
+
+Local captures under `fsr-recordings/` are gitignored.
 
 ## Flash
 

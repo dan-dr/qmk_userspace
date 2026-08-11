@@ -78,6 +78,10 @@
 #undef POINTING_DEVICE_CS_PIN
 #define POINTING_DEVICE_CS_PIN GP21
 
+/* Native PMW3360 motion/burst diagnostics in QMK Console. */
+/* PMW3360 motion lines flood the console; FSR rows already carry motion_x/y. */
+// #define POINTING_DEVICE_DEBUG
+
 /* The pointing-device module owns Auto Mouse state and persistence. */
 #ifdef AUTO_MOUSE_DEFAULT_LAYER
 #    undef AUTO_MOUSE_DEFAULT_LAYER
@@ -108,24 +112,21 @@
 /* Comment out to use is_fsr_touched() in a custom integration. */
 #define FSR_MOUSE_LAYER LAYER_POINTER
 #define FSR_PIN GP26
-#define FSR_TOUCH_JUMP 30
-#define FSR_TOUCH_JUMP_WINDOW_MS 5
-#define FSR_TOUCH_HOLD_DELTA 15
-#define FSR_TOUCH_VALIDATE_MS 20
-#define FSR_PROVISIONAL_TIMEOUT_MS 150
-#define FSR_RELEASE_DROP 50
-#define FSR_RELEASE_DROP_WINDOW_MS 5
-#define FSR_RELEASE_CONFIRM_MS 60
-#define FSR_IDLE_SHOCK_DROP 50
-#define FSR_RECOVERY_MIN_MS 150
-#define FSR_RECOVERY_QUIET_WINDOW_MS 50
-#define FSR_RECOVERY_QUIET_RANGE 10
-#define FSR_RETOUCH_JUMP 15
-#define FSR_RETOUCH_MOTION_ENERGY 1
-#define FSR_DYNAMIC_THRESHOLD_STEP 10
-#define FSR_DYNAMIC_THRESHOLD_COMBO_MS 100
+/*
+ * Optional GP28 thumb witness (FSR400). Logged only; never drives touch.
+ * Leave FSR_WITNESS_ENABLE undefined to free GP28 and omit p28 from logs.
+ */
+// #define FSR_WITNESS_ENABLE
+#ifdef FSR_WITNESS_ENABLE
+#    define FSR_THUMB_PIN GP28
+#    define FSR_THUMB_TOUCH_THRESHOLD 100
+#endif
 #define FSR_SCAN_INTERVAL_MS 1
-#define FSR_DEBUG_INTERVAL_MS 20
+/* Compact CSV every scan: scan,t_ms,r,touch,mx,my[,p28] — no RAM batching. */
+#define FSR_DEBUG_COMPACT
+#define FSR_DEBUG_INTERVAL_MS 1
+/* Sentinel must stay on ~20 ms steps — 1 ms breaks CUSUM via integer /20. */
+#define FSR_SENTINEL_SHADOW_INTERVAL_MS 20
 /* Set to 0 or lower to disable. Keeping this recovery is highly recommended. */
 #define FSR_TOUCH_TIMEOUT_SECONDS 60
 

@@ -1,0 +1,497 @@
+:root {
+  color-scheme: dark;
+  --bg: #12141a;
+  --panel: #1a1e27;
+  --ink: #e8ecf4;
+  --muted: #9aa3b5;
+  --line: #2a3140;
+  --accent: #6ec2a0;
+  --danger: #d9897a;
+  --focus: #7eb0e0;
+  --surface: #0f1218;
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at top left, #1c2433 0%, transparent 50%),
+    var(--bg);
+  color: var(--ink);
+}
+
+main {
+  width: min(1180px, calc(100% - 2rem));
+  margin: 2.5rem auto 4rem;
+}
+
+header h1 {
+  margin: 0 0 0.35rem;
+  font-size: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.lede,
+.note,
+.section-copy {
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.hardware-note {
+  max-width: 56rem;
+  margin: 1rem 0 2rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  color: #c8d3e4;
+  line-height: 1.5;
+}
+
+.panel {
+  margin-top: 1rem;
+  padding: 1.35rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+}
+
+.panel + .panel {
+  margin-top: 1.25rem;
+}
+
+.section-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.section-heading.compact {
+  align-items: center;
+}
+
+.section-heading h2,
+.section-heading h3 {
+  margin: 0;
+  letter-spacing: -0.02em;
+}
+
+.eyebrow {
+  margin: 0 0 0.25rem;
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.badge {
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.badge.accent {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  color: var(--accent);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 1.25rem 0 1rem;
+}
+
+button {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  border-radius: 6px;
+  padding: 0.55rem 0.9rem;
+  min-height: 2.4rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+.algorithm-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.algorithm-picker select {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  border-radius: 6px;
+  padding: 0.5rem 0.65rem;
+  font: inherit;
+}
+
+select,
+input {
+  font: inherit;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+.file-button:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button.primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.status {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.85rem 1.25rem;
+  margin-bottom: 1rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.algorithm-help {
+  margin: 0.85rem 0 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+  max-width: 52rem;
+}
+
+.params {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.param {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1.1fr) minmax(10rem, 0.9fr);
+  gap: 0.55rem 0.85rem;
+  align-items: start;
+  padding: 0.85rem 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.param label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.param .key {
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.param-controls {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.param input[type="number"],
+.param select {
+  width: 100%;
+  background: #0f1218;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  padding: 0.45rem 0.55rem;
+  font: inherit;
+}
+
+.param-help,
+.param-effects {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.param-help {
+  color: var(--ink);
+  opacity: 0.88;
+}
+
+.param-effects {
+  display: grid;
+  gap: 0.2rem;
+  color: var(--muted);
+}
+
+@media (min-width: 720px) {
+  .param-effects {
+    grid-template-columns: 1fr 1fr;
+    gap: 0.35rem 1rem;
+  }
+}
+
+.catalog-loaders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 1.15rem 0 0.8rem;
+}
+
+.file-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.45rem;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.file-button:hover {
+  border-color: var(--accent);
+}
+
+.file-button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+}
+
+.catalog-summary {
+  min-height: 1.2rem;
+  color: #c8d3e4;
+  font-size: 0.92rem;
+}
+
+.catalog-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(9rem, 1fr)) auto;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  padding: 0;
+  border: 0;
+}
+
+.catalog-filters label {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.catalog-filters input,
+.catalog-filters select,
+.editor-field input,
+.editor-field select {
+  width: 100%;
+  min-height: 2.4rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.catalog-filters .checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 1.2rem;
+  white-space: nowrap;
+}
+
+.catalog-filters .checkbox input {
+  width: auto;
+  min-height: auto;
+}
+
+.table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+}
+
+th,
+td {
+  padding: 0.65rem 0.7rem;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+}
+
+th {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+th:nth-child(-n + 3),
+td:nth-child(-n + 3) {
+  text-align: left;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+tbody tr:hover {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.candidate-button {
+  padding: 0.3rem 0.48rem;
+  min-height: 2rem;
+  color: var(--focus);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.78rem;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.8rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.editor {
+  scroll-margin-top: 1rem;
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.editor-note {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.editor-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(12rem, 1fr));
+  gap: 0.7rem;
+}
+
+.editor-field {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.15rem 0.5rem;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.editor-field .key {
+  color: var(--muted);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.68rem;
+}
+
+.editor-field input,
+.editor-field select {
+  grid-column: 1 / -1;
+}
+
+.editor-field.unused {
+  opacity: 0.48;
+}
+
+.error-text {
+  color: var(--danger);
+}
+
+.param .range {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.param.dirty {
+  border-color: var(--accent);
+}
+
+.param.error {
+  border-color: var(--danger);
+}
+
+@media (max-width: 640px) {
+  .param {
+    grid-template-columns: 1fr;
+  }
+
+  .status {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .section-heading,
+  .section-heading.compact {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .catalog-filters,
+  .editor-fields {
+    grid-template-columns: 1fr;
+  }
+
+  .catalog-filters .checkbox {
+    padding-top: 0;
+  }
+
+  .editor-actions {
+    justify-content: flex-start;
+  }
+}

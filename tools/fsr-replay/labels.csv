@@ -1,0 +1,3 @@
+session,label,start_video_ms,end_video_ms,confidence,source,note
+2026-08-02-video-run1,definitely_untouched,83600,96700,high,oracle_video_review,Clean untouched interval
+2026-08-02-video-run1,definitely_untouched,163610,170480,high,oracle_video_review,No hand visible through end of recording

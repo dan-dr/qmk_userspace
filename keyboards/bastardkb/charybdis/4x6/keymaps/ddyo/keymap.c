@@ -18,6 +18,7 @@
 
 #include "argos.h"
 #include "custom.h"
+#include "fsr_sentinel_hid.h"
 #include "hebrew.h"
 #include "keypeek_layer_notify.h"
 #include "layers.h"
@@ -131,14 +132,14 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
   ),
 
   /* 3: pointer — Argos-inspired; combos L+M=DRG_TOG, M+R=SNP_TOG
-   * Cal Thr- FsrT Thr+ · · | · · · · · Boot
+   * Cal · · FsrT · · | · · · · · Boot
    * Dbug · · · · ·        | · · · · · ·
    *                     |  · B4 · B5 Drag ·
    *                     |  · B1 B3 B2 Snip ·
    */
   [LAYER_POINTER] = LAYOUT(
   // ╭──────────────────────────────────────────────────────╮ ╭──────────────────────────────────────────────────────╮
-       FSR_CAL, FSRTHUP,  FSRTHDN,  FSR_TOG,_______, _______,    _______, _______, _______, _______, _______, QK_BOOT,
+       FSR_CAL, _______, _______,  FSR_TOG,_______, _______,    _______, _______, _______, _______, _______, QK_BOOT,
   // ├──────────────────────────────────────────────────────┤ ├──────────────────────────────────────────────────────┤
         DB_TOGG, _______, _______, _______, _______, _______,    _______, _______, _______, _______, _______, _______,
   // ├──────────────────────────────────────────────────────┤ ├──────────────────────────────────────────────────────┤
@@ -152,7 +153,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
   ),
 
   /* 4: nav — SpaceFN (Getreuer-inspired)
-   * Cal Thr- FsrT Ref CPg↑ CPg↓ | · · Home ↑ End Find
+   * Cal · FsrT Ref CPg↑ CPg↓ | · · Home ↑ End Find
    * Dbug Alt Ctl Sft Line · |Pg↑ Pg↓ ← ↓ → Bksp
    *  · Gui Pg↑ Pg↓ ·  · |Undo W← W→ App · ·
    *  ·  ·  ·  ·  ·  ·    | ·  ·  · D(EN) A(Any) H(Heb)   ← mode switch (corner)
@@ -160,7 +161,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
    */
   [LAYER_NAV] = LAYOUT(
   // ╭──────────────────────────────────────────────────────╮ ╭──────────────────────────────────────────────────────╮
-         FSR_CAL, FSRTHDN,  FSR_TOG, G(KC_R), C(KC_PGUP), C(KC_PGDN), _______, _______, KC_HOME,   KC_UP,  KC_END, G(KC_F),
+         FSR_CAL, _______,  FSR_TOG, G(KC_R), C(KC_PGUP), C(KC_PGDN), _______, _______, KC_HOME,   KC_UP,  KC_END, G(KC_F),
   // ├──────────────────────────────────────────────────────┤ ├──────────────────────────────────────────────────────┤
         DB_TOGG, KC_LALT, KC_LCTL, KC_LSFT, SELLINE, _______,    KC_PGUP, KC_PGDN, KC_LEFT, KC_DOWN, KC_RGHT, KC_BSPC,
   // ├──────────────────────────────────────────────────────┤ ├──────────────────────────────────────────────────────┤
@@ -257,9 +258,12 @@ void via_custom_value_command_kb(uint8_t *data, uint8_t length) {
     data[0] = id_unhandled;
 }
 
-/* Both Argos and KeyPeek want via_command_kb; share one handler. */
+/* KeyPeek, FSR Sentinel, and Argos share via_command_kb by prefix. */
 bool via_command_kb(uint8_t *data, uint8_t length) {
     if (keypeek_handle_command(data, length)) {
+        return true;
+    }
+    if (fsr_sentinel_handle_command(data, length)) {
         return true;
     }
     return argos_handle_command(data, length);

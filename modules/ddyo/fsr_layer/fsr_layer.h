@@ -6,116 +6,89 @@
 #include <stdbool.h>
 
 /**
- * Baseline-free FSR edge detector with an optional QMK Auto Mouse bridge.
+ * FSR touch via the selectable Sentinel runtime, with an optional QMK Auto
+ * Mouse bridge.
  *
- * The detector samples at 1 ms, median-filters three raw readings, and detects
- * event-local upward and downward edges. An idle negative shock enters recovery
- * before its positive rebound can be mistaken for touch. Touch and release are
- * provisional until their short validation intervals complete.
- *
- * Recovery keeps scanning during QMK's Auto Mouse hold. Re-touch requires both
- * a new positive FSR edge and recent pointer motion. Ordinary idle detection is
- * rearmed only after a quiet ADC window. There is deliberately no slow-touch
- * path: extremely gradual contacts may be missed.
+ * The module samples the main FSR every FSR_SCAN_INTERVAL_MS and steps the
+ * active Sentinel algorithm on its own cadence (v1–v3 use
+ * FSR_SENTINEL_SHADOW_INTERVAL_MS; Atlas uses its editable cadence).
+ * is_fsr_touched() always follows the selected Sentinel. Reboot selects v1.
+ * Live algorithm and parameter changes are RAM-only via Raw HID / WebHID.
  *
  * When FSR_MOUSE_LAYER and POINTING_DEVICE_AUTO_MOUSE_ENABLE are defined,
- * confirmed FSR touch is the Auto Mouse activation signal. Leave
- * FSR_MOUSE_LAYER undefined to keep layer behavior custom and read
- * is_fsr_touched() instead.
+ * is_fsr_touched() is the Auto Mouse activation signal.
  *
  * Keycodes:
- *     FSR_CAL            / FSRCAL  - reset the detector and force release
- *     FSR_THRESHOLD_DOWN / FSRTHDN - decrease the runtime touch-jump threshold
- *     FSR_THRESHOLD_UP   / FSRTHUP - increase the runtime touch-jump threshold
- *     FSR_TOG            / FSRTOG  - toggle FSR scanning
- *
- * Activate threshold down and up within FSR_DYNAMIC_THRESHOLD_COMBO_MS to print
- * status to the console and type the current touch-jump threshold.
+ *     FSR_CAL / FSRCAL  - reset the detector and force release
+ *     FSR_TOG / FSRTOG  - toggle FSR scanning
  */
 
 #ifndef FSR_PIN
 #    define FSR_PIN GP26
 #endif
 
-#ifndef FSR_TOUCH_JUMP
-#    define FSR_TOUCH_JUMP 30
-#endif
-
-#ifndef FSR_TOUCH_JUMP_WINDOW_MS
-#    define FSR_TOUCH_JUMP_WINDOW_MS 5
-#endif
-
-#ifndef FSR_TOUCH_HOLD_DELTA
-#    define FSR_TOUCH_HOLD_DELTA 15
-#endif
-
-#ifndef FSR_TOUCH_VALIDATE_MS
-#    define FSR_TOUCH_VALIDATE_MS 20
-#endif
-
-#ifndef FSR_PROVISIONAL_TIMEOUT_MS
-#    define FSR_PROVISIONAL_TIMEOUT_MS 150
-#endif
-
-#ifndef FSR_RELEASE_DROP
-#    define FSR_RELEASE_DROP 50
-#endif
-
-#ifndef FSR_RELEASE_DROP_WINDOW_MS
-#    define FSR_RELEASE_DROP_WINDOW_MS 5
-#endif
-
-#ifndef FSR_RELEASE_CONFIRM_MS
-#    define FSR_RELEASE_CONFIRM_MS 60
-#endif
-
-#ifndef FSR_IDLE_SHOCK_DROP
-#    define FSR_IDLE_SHOCK_DROP 50
-#endif
-
-#ifndef FSR_RECOVERY_MIN_MS
-#    define FSR_RECOVERY_MIN_MS 150
-#endif
-
-#ifndef FSR_RECOVERY_QUIET_WINDOW_MS
-#    define FSR_RECOVERY_QUIET_WINDOW_MS 50
-#endif
-
-#ifndef FSR_RECOVERY_QUIET_RANGE
-#    define FSR_RECOVERY_QUIET_RANGE 10
-#endif
-
-#ifndef FSR_RETOUCH_JUMP
-#    define FSR_RETOUCH_JUMP 15
-#endif
-
-/* Accumulated abs(x) + abs(y). Set to 0 to disable recovery re-touch assist. */
-#ifndef FSR_RETOUCH_MOTION_ENERGY
-#    define FSR_RETOUCH_MOTION_ENERGY 1
-#endif
-
-#ifndef FSR_RETOUCH_MOTION_ACCUMULATION_MS
-#    define FSR_RETOUCH_MOTION_ACCUMULATION_MS 20
-#endif
-
-#ifndef FSR_RETOUCH_MOTION_WINDOW_MS
-#    define FSR_RETOUCH_MOTION_WINDOW_MS 80
-#endif
-
-#ifndef FSR_DYNAMIC_THRESHOLD_STEP
-#    define FSR_DYNAMIC_THRESHOLD_STEP 10
-#endif
-
-#ifndef FSR_DYNAMIC_THRESHOLD_COMBO_MS
-#    define FSR_DYNAMIC_THRESHOLD_COMBO_MS 100
+/*
+ * Optional independent witness FSR (enable with FSR_THUMB_PIN / keymap
+ * FSR_WITNESS_ENABLE). Its thresholded state is logged only and never
+ * participates in touch detection or Auto Mouse activation.
+ */
+#if defined(FSR_THUMB_PIN) && !defined(FSR_THUMB_TOUCH_THRESHOLD)
+#    define FSR_THUMB_TOUCH_THRESHOLD 100
 #endif
 
 #ifndef FSR_SCAN_INTERVAL_MS
 #    define FSR_SCAN_INTERVAL_MS 1
 #endif
 
+/*
+ * Compact console rows for high-rate capture. When defined, every scan prints
+ * immediately (no RAM batching). Format (CSV, no header):
+ *
+ *   scan,t_ms,r,touch,mx,my,p28
+ *
+ *   scan  - module sample counter
+ *   t_ms  - QMK timer_read32() at this ADC sample
+ *   r     - raw GP26 ADC
+ *   touch - Sentinel touched (0/1)
+ *   mx,my - trackball delta since previous sample
+ *   p28   - GP28 witness ADC (only when FSR_THUMB_PIN is set)
+ *
+ * USB console budget is ~32 B/ms; keep lines short for ~1 kHz.
+ */
+/* #define FSR_DEBUG_COMPACT */
+
+/*
+ * Console flush cadence for the 1 ms sample backlog (non-compact mode only).
+ * Samples are collected every FSR_SCAN_INTERVAL_MS into a RAM buffer and dumped
+ * as separate FSR SCAN lines every FSR_DEBUG_INTERVAL_MS.
+ */
 #ifndef FSR_DEBUG_INTERVAL_MS
-#    define FSR_DEBUG_INTERVAL_MS 200
+#    define FSR_DEBUG_INTERVAL_MS 20
+#endif
+
+/* Capacity for the debug sample backlog (scan cadence × flush window + slack). */
+#ifndef FSR_DEBUG_BUFFER_SAMPLES
+#    define FSR_DEBUG_BUFFER_SAMPLES \
+        ((FSR_DEBUG_INTERVAL_MS / FSR_SCAN_INTERVAL_MS) + 4)
+#endif
+
+#ifdef FSR_DEBUG_COMPACT
+#    define FSR_DEBUG_COMPACT_ENABLED 1
+#else
+#    define FSR_DEBUG_COMPACT_ENABLED 0
+#endif
+
+/*
+ * Default Sentinel cadence for v1–v3. Atlas uses its own editable cadence.
+ * Frozen run7-provisional-v1 was validated on ~20 ms observations.
+ */
+#ifndef FSR_SENTINEL_SHADOW_INTERVAL_MS
+#    define FSR_SENTINEL_SHADOW_INTERVAL_MS 20
+#endif
+
+/* V1 uses this pause to create a scan gap and clear CUSUM evidence. */
+#ifndef FSR_SENTINEL_SHADOW_GAP_MS
+#    define FSR_SENTINEL_SHADOW_GAP_MS 40
 #endif
 
 /*
@@ -135,12 +108,20 @@
 #    error "FSR_SCAN_INTERVAL_MS must be at least 1"
 #endif
 
-#if FSR_TOUCH_JUMP_WINDOW_MS < 1 || FSR_RELEASE_DROP_WINDOW_MS < 1
-#    error "FSR edge windows must be at least 1 ms"
+#if FSR_DEBUG_INTERVAL_MS < 1
+#    error "FSR_DEBUG_INTERVAL_MS must be at least 1"
 #endif
 
-#if FSR_TOUCH_VALIDATE_MS < 1 || FSR_RELEASE_CONFIRM_MS < 1
-#    error "FSR confirmation durations must be at least 1 ms"
+#if FSR_DEBUG_BUFFER_SAMPLES < 2
+#    error "FSR_DEBUG_BUFFER_SAMPLES must be at least 2"
+#endif
+
+#if FSR_SENTINEL_SHADOW_INTERVAL_MS < 1
+#    error "FSR_SENTINEL_SHADOW_INTERVAL_MS must be at least 1"
+#endif
+
+#if FSR_SENTINEL_SHADOW_GAP_MS <= FSR_SENTINEL_SHADOW_INTERVAL_MS
+#    error "FSR_SENTINEL_SHADOW_GAP_MS must exceed the shadow interval"
 #endif
 
 /* Confirmed sensor state for custom integrations when FSR_MOUSE_LAYER is absent. */

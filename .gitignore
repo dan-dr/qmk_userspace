@@ -7,5 +7,12 @@ qmk_firmware/
 .DS_Store
 .vscode/settings.json
 plans
-fsr-recordings
-fsr-replay
+fsr-recordings/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+.venv/
+venv/
