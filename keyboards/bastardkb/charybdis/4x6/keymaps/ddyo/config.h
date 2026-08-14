@@ -20,7 +20,7 @@
 
 #ifdef VIA_ENABLE
 /* VIA configuration. Argos post_config.h raises this to 8. */
-#    define DYNAMIC_KEYMAP_LAYER_COUNT 8
+#define DYNAMIC_KEYMAP_LAYER_COUNT 8
 #endif // VIA_ENABLE
 
 /* Let the keymap share via_command_kb between Argos and KeyPeek. */
@@ -84,7 +84,7 @@
 
 /* The pointing-device module owns Auto Mouse state and persistence. */
 #ifdef AUTO_MOUSE_DEFAULT_LAYER
-#    undef AUTO_MOUSE_DEFAULT_LAYER
+#undef AUTO_MOUSE_DEFAULT_LAYER
 #endif
 #define AUTO_MOUSE_DEFAULT_LAYER 3
 #define AUTO_MOUSE_TIME 300
@@ -118,8 +118,8 @@
  */
 // #define FSR_WITNESS_ENABLE
 #ifdef FSR_WITNESS_ENABLE
-#    define FSR_THUMB_PIN GP28
-#    define FSR_THUMB_TOUCH_THRESHOLD 100
+#define FSR_WITNESS_PIN GP28
+#define FSR_WITNESS_TOUCH_THRESHOLD 100
 #endif
 #define FSR_SCAN_INTERVAL_MS 1
 /* Compact CSV every scan: scan,t_ms,r,touch,mx,my[,p28] — no RAM batching. */

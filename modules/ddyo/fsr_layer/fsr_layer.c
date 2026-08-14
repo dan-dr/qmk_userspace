@@ -34,9 +34,9 @@ static int32_t fsr_debug_motion_x            = 0;
 static int32_t fsr_debug_motion_y            = 0;
 static int32_t fsr_sentinel_motion_x         = 0;
 static int32_t fsr_sentinel_motion_y         = 0;
-#    ifdef FSR_THUMB_PIN
-static int16_t fsr_thumb_reading             = 0;
-static bool fsr_thumb_touched                = false;
+#    ifdef FSR_WITNESS_PIN
+static int16_t fsr_witness_reading             = 0;
+static bool fsr_witness_touched                = false;
 static int16_t fsr_adc_probe_26              = 0;
 static int16_t fsr_adc_probe_28              = 0;
 static int16_t fsr_adc_probe_29              = 0;
@@ -58,7 +58,7 @@ typedef struct {
     int16_t  filtered;
     int16_t  motion_x;
     int16_t  motion_y;
-#        ifdef FSR_THUMB_PIN
+#        ifdef FSR_WITNESS_PIN
     int16_t thumb;
     int16_t p26;
     int16_t p28;
@@ -154,12 +154,12 @@ static void fsr_log_status(const char *reason) {
             (unsigned int)fsr_sentinel_runtime_release_evidence(&fsr_sentinel),
             fsr_sentinel_output.touched,
             fsr_sentinel_state_name(fsr_sentinel_output.state));
-#    ifdef FSR_THUMB_PIN
+#    ifdef FSR_WITNESS_PIN
     dprintf("  thumb pin:%d reading:%d state:%s touch_threshold:%d "
             "mode:witness-only\n",
-            FSR_THUMB_PIN, fsr_thumb_reading,
-            fsr_thumb_touched ? "TOUCHED" : "IDLE",
-            FSR_THUMB_TOUCH_THRESHOLD);
+            FSR_WITNESS_PIN, fsr_witness_reading,
+            fsr_witness_touched ? "TOUCHED" : "IDLE",
+            FSR_WITNESS_TOUCH_THRESHOLD);
 #    endif
 }
 
@@ -204,7 +204,7 @@ static void fsr_debug_log_compact(int16_t reading) {
             ? INT16_MIN
             : fsr_debug_motion_y > INT16_MAX ? INT16_MAX
                                              : (int16_t)fsr_debug_motion_y;
-#        ifdef FSR_THUMB_PIN
+#        ifdef FSR_WITNESS_PIN
     dprintf("%lu,%lu,%d,%u,%d,%d,%d\n", (unsigned long)fsr_scan_count,
             (unsigned long)fsr_scan_time_ms, (int)reading,
             fsr_touched ? 1u : 0u, (int)mx, (int)my, (int)fsr_adc_probe_28);
@@ -262,12 +262,12 @@ static void fsr_debug_buffer_sample(int16_t reading) {
             ? INT16_MIN
             : fsr_debug_motion_y > INT16_MAX ? INT16_MAX
                                              : (int16_t)fsr_debug_motion_y;
-#        ifdef FSR_THUMB_PIN
-    sample->thumb         = fsr_thumb_reading;
+#        ifdef FSR_WITNESS_PIN
+    sample->thumb         = fsr_witness_reading;
     sample->p26           = fsr_adc_probe_26;
     sample->p28           = fsr_adc_probe_28;
     sample->p29           = fsr_adc_probe_29;
-    sample->thumb_touched = fsr_thumb_touched ? 1 : 0;
+    sample->thumb_touched = fsr_witness_touched ? 1 : 0;
 #        endif
     sample->touched = fsr_touched ? 1 : 0;
     sample->state   = (uint8_t)fsr_sentinel_output.state;
@@ -294,7 +294,7 @@ static void fsr_debug_flush_batch(void) {
         const fsr_debug_sample_t *s = &fsr_debug_buf[i];
         dprintf("FSR SCAN scan:%8lu t_ms:%8lu r:%4d f:%4d "
                 "touch:%u state:%-8s m:%4d,%4d"
-#        ifdef FSR_THUMB_PIN
+#        ifdef FSR_WITNESS_PIN
                 " thumb:%4d/%u@%u p26:%4d p28:%4d p29:%4d"
 #        endif
                 " alg:%u gen:%u"
@@ -303,10 +303,10 @@ static void fsr_debug_flush_batch(void) {
                 s->filtered, (unsigned)s->touched,
                 fsr_debug_state_name(s->state), (int)s->motion_x,
                 (int)s->motion_y
-#        ifdef FSR_THUMB_PIN
+#        ifdef FSR_WITNESS_PIN
                 ,
                 (int)s->thumb, (unsigned)s->thumb_touched,
-                (unsigned)FSR_THUMB_PIN, (int)s->p26, (int)s->p28,
+                (unsigned)FSR_WITNESS_PIN, (int)s->p26, (int)s->p28,
                 (int)s->p29
 #        endif
                 ,
@@ -477,13 +477,13 @@ void housekeeping_task_fsr_layer(void) {
     fsr_scan_timer = timer_read();
 
     int16_t reading = analogReadPin(FSR_PIN);
-#    ifdef FSR_THUMB_PIN
+#    ifdef FSR_WITNESS_PIN
     /* Discard one conversion after the GP26 read so channel settling cannot
-     * leave a ghost mid-scale value on an open thumb pin. */
-    (void)analogReadPin(FSR_THUMB_PIN);
-    fsr_thumb_reading = analogReadPin(FSR_THUMB_PIN);
-    fsr_thumb_touched =
-        fsr_thumb_reading >= FSR_THUMB_TOUCH_THRESHOLD;
+     * leave a ghost mid-scale value on an open witness pin. */
+    (void)analogReadPin(FSR_WITNESS_PIN);
+    fsr_witness_reading = analogReadPin(FSR_WITNESS_PIN);
+    fsr_witness_touched =
+        fsr_witness_reading >= FSR_WITNESS_TOUCH_THRESHOLD;
     fsr_adc_probe_26 = reading;
     fsr_adc_probe_28 = analogReadPin(GP28);
     fsr_adc_probe_29 = analogReadPin(GP29);

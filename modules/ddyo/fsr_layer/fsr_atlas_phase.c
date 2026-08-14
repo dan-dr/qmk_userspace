@@ -7,17 +7,18 @@
 #include <stddef.h>
 #include <string.h>
 
-/* Live-tuned 2026-08-10 defaults from RAM (motion_force_floor 8,
- * motion_threshold 4, onset_rise 30, onset_residual 50, release_residual 30,
- * retouch_rise 30). */
+/* Live-tuned 2026-08-12 EEPROM snapshot (active atlas_phase_v1):
+ * motion_window_ms 5, motion_force_floor 10, motion_threshold 5,
+ * baseline_tau_ms 1500, onset_rise 45, release_fall 40, onset_residual 70,
+ * release_residual 40, release_dwell_ms 5, retouch_rise 40. */
 static const fsr_atlas_phase_params_t default_params = {
-    FSR_ATLAS_FRONTEND_RAW, 1, 1, 100, 1, 10, 8, 4,
-    10000, 8, 30, 50, 50, 30, 0, 0, 30,
+    FSR_ATLAS_FRONTEND_RAW, 1, 1, 100, 1, 5, 10, 5,
+    1500, 8, 45, 40, 70, 40, 0, 5, 40,
 };
 
 fsr_atlas_phase_params_t g_fsr_atlas_phase_params = {
-    FSR_ATLAS_FRONTEND_RAW, 1, 1, 100, 1, 10, 8, 4,
-    10000, 8, 30, 50, 50, 30, 0, 0, 30,
+    FSR_ATLAS_FRONTEND_RAW, 1, 1, 100, 1, 5, 10, 5,
+    1500, 8, 45, 40, 70, 40, 0, 5, 40,
 };
 
 typedef struct {

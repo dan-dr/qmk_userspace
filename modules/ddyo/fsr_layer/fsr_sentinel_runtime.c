@@ -66,7 +66,7 @@ fsr_sentinel_v3_params_t g_fsr_sentinel_v3_params = {
     .motion_release_extra_ms = 40,
 };
 
-static uint8_t active_algorithm = FSR_SENTINEL_ALGORITHM_V1;
+static uint8_t active_algorithm = FSR_SENTINEL_ALGORITHM_ATLAS_PHASE_V1;
 static uint16_t runtime_generation;
 
 static const fsr_sentinel_algorithm_meta_t algorithms[] = {
@@ -112,18 +112,18 @@ static const fsr_sentinel_param_meta_t
         {FSR_ATLAS_PARAM_CADENCE_MS, "cadence_ms", "Detector cadence", 1, 20, 1},
         {FSR_ATLAS_PARAM_GAP_MS, "gap_ms", "Gap reset", 20, 1000, 100},
         {FSR_ATLAS_PARAM_MOTION_MODE, "motion_mode", "Motion mode", 0, 3, 1},
-        {FSR_ATLAS_PARAM_MOTION_WINDOW_MS, "motion_window_ms", "Motion window", 0, 500, 10},
-        {FSR_ATLAS_PARAM_MOTION_FORCE_FLOOR, "motion_force_floor", "Motion force floor", 0, 500, 8},
-        {FSR_ATLAS_PARAM_MOTION_THRESHOLD, "motion_threshold", "Motion threshold", 0, 1000, 4},
-        {FSR_ATLAS_PARAM_BASELINE_TAU_MS, "baseline_tau_ms", "Baseline time constant", 1, 10000, 10000},
+        {FSR_ATLAS_PARAM_MOTION_WINDOW_MS, "motion_window_ms", "Motion window", 0, 500, 5},
+        {FSR_ATLAS_PARAM_MOTION_FORCE_FLOOR, "motion_force_floor", "Motion force floor", 0, 500, 10},
+        {FSR_ATLAS_PARAM_MOTION_THRESHOLD, "motion_threshold", "Motion threshold", 0, 1000, 5},
+        {FSR_ATLAS_PARAM_BASELINE_TAU_MS, "baseline_tau_ms", "Baseline time constant", 1, 10000, 1500},
         {FSR_ATLAS_PARAM_EXCURSION_WINDOW_MS, "excursion_ms", "Excursion window", 1, 1280, 8},
-        {FSR_ATLAS_PARAM_ONSET_RISE, "onset_rise", "Onset rise", 1, 1000, 30},
-        {FSR_ATLAS_PARAM_RELEASE_FALL, "release_fall", "Release fall", 1, 1000, 50},
-        {FSR_ATLAS_PARAM_ONSET_RESIDUAL, "onset_residual", "Onset residual", 1, 1500, 50},
-        {FSR_ATLAS_PARAM_RELEASE_RESIDUAL, "release_residual", "Release residual", -500, 1499, 30},
+        {FSR_ATLAS_PARAM_ONSET_RISE, "onset_rise", "Onset rise", 1, 1000, 45},
+        {FSR_ATLAS_PARAM_RELEASE_FALL, "release_fall", "Release fall", 1, 1000, 40},
+        {FSR_ATLAS_PARAM_ONSET_RESIDUAL, "onset_residual", "Onset residual", 1, 1500, 70},
+        {FSR_ATLAS_PARAM_RELEASE_RESIDUAL, "release_residual", "Release residual", -500, 1499, 40},
         {FSR_ATLAS_PARAM_ONSET_DWELL_MS, "onset_dwell_ms", "Onset dwell", 0, 1000, 0},
-        {FSR_ATLAS_PARAM_RELEASE_DWELL_MS, "release_dwell_ms", "Release dwell", 0, 1000, 0},
-        {FSR_ATLAS_PARAM_RETOUCH_RISE, "retouch_rise", "Motion retouch rise", 1, 1000, 30},
+        {FSR_ATLAS_PARAM_RELEASE_DWELL_MS, "release_dwell_ms", "Release dwell", 0, 1000, 5},
+        {FSR_ATLAS_PARAM_RETOUCH_RISE, "retouch_rise", "Motion retouch rise", 1, 1000, 40},
 };
 
 const fsr_sentinel_algorithm_meta_t *fsr_sentinel_runtime_algorithm_meta(

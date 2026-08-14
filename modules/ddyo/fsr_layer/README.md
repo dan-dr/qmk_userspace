@@ -11,10 +11,10 @@ The runtime registry keeps four implementations side by side:
 - ID 3, `v3_motion_envelope`: motion-assisted adaptive envelope
 - ID 4, `atlas_phase_v1`: experimental bidirectional phase latch
 
-Without saved EEPROM state, reboot selects v1. After a WebHID edit, the active
-algorithm and every algorithm’s parameter block are written to the FSR half’s
-EEPROM (~0.5s debounce) and restored on the next boot, so the last selected
-algorithm (including Atlas) comes back. The WebHID tool discovers schemas from
+Without saved EEPROM state, reboot selects `atlas_phase_v1`. After a WebHID
+edit, the active algorithm and every algorithm’s parameter block are written to
+the FSR half’s EEPROM (~0.5s debounce) and restored on the next boot, so the
+last selected algorithm comes back. The WebHID tool discovers schemas from
 firmware. Selecting an algorithm or changing any value increments a generation
 counter; the sensor task observes it, resets the detector, and forces release
 before the next sample. A schema mismatch or bad CRC discards the blob and
@@ -32,10 +32,10 @@ motion, and phase parameters through the registry. Its state machine freezes
 the unloaded baseline while touched, releases on a bidirectional fall, tracks a
 post-release floor, quarantines rebound for 60 ms, and permits early relatch
 only when both force and recent motion support it. The shipped defaults are the
-2026-08-10 live-tuned set (notably `motion_force_floor` 8, `motion_threshold` 4,
-`onset_rise` 30, `onset_residual` 50, `release_residual` 30, `retouch_rise` 30),
-not failed search row 222903. It is experimental, RAM-only, and not the boot
-default.
+2026-08-12 EEPROM snapshot (notably `motion_window_ms` 5, `motion_force_floor`
+10, `motion_threshold` 5, `baseline_tau_ms` 1500, `onset_rise` 45,
+`release_fall` 40, `onset_residual` 70, `release_residual` 40,
+`release_dwell_ms` 5, `retouch_rise` 40). It is the boot default.
 
 The technical evidence identifiers and replay metrics are in the ignored local
 `fsr-recordings/2026-08-06-scan-161857/analysis/sentinel-successors/REPORT.md`.

@@ -53,15 +53,15 @@ If the RAM buffer fills before a flush, a `FSR DEBUG drop:N` warning is printed.
 
 ## Thumb witness FSR
 
-The optional thumb FSR is off unless the keymap defines `FSR_THUMB_PIN`
-(ddyo: enable with `#define FSR_WITNESS_ENABLE`, which sets `FSR_THUMB_PIN` to
+The optional thumb FSR is off unless the keymap defines `FSR_WITNESS_PIN`
+(ddyo: enable with `#define FSR_WITNESS_ENABLE`, which sets `FSR_WITNESS_PIN` to
 `GP28`). When enabled it is logged only and never drives touch or Auto Mouse:
 
 ```c
 #define FSR_WITNESS_ENABLE
 /* or directly: */
-#define FSR_THUMB_PIN GP28
-#define FSR_THUMB_TOUCH_THRESHOLD 100
+#define FSR_WITNESS_PIN GP28
+#define FSR_WITNESS_TOUCH_THRESHOLD 100
 ```
 
 With the witness enabled, GP26 is read first and the thumb pin immediately
@@ -69,7 +69,7 @@ afterward. Both values are attached to the same module `scan` and `t_ms`,
 although the ADC conversions are sequential, not simultaneous.
 
 `thumb` is `reading/touched@pin`. Touched is `1` when
-`reading >= FSR_THUMB_TOUCH_THRESHOLD`. Set the threshold in the keymap after
+`reading >= FSR_WITNESS_TOUCH_THRESHOLD`. Set the threshold in the keymap after
 observing unloaded and touched values.
 
 The raw reading is the evidence. The `/0|/1` flag is only a convenient capture

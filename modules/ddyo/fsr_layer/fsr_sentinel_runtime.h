@@ -9,7 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define FSR_SENTINEL_RUNTIME_SCHEMA_VERSION 4U
+#define FSR_SENTINEL_RUNTIME_SCHEMA_VERSION 5U
 #define FSR_SENTINEL_RUNTIME_STATE_BUDGET_BYTES 384U
 
 typedef enum {

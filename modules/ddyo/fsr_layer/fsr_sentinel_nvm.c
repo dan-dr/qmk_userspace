@@ -4,6 +4,7 @@
 #include "fsr_sentinel_nvm.h"
 
 #include "fsr_sentinel_runtime.h"
+#include "eeprom.h"
 #include "quantum.h"
 
 #include <string.h>
@@ -122,7 +123,7 @@ static bool apply_blob(const fsr_sentinel_nvm_blob_t *blob) {
         fsr_sentinel_runtime_params_reset(FSR_SENTINEL_ALGORITHM_V2);
         fsr_sentinel_runtime_params_reset(FSR_SENTINEL_ALGORITHM_V3);
         fsr_sentinel_runtime_params_reset(FSR_SENTINEL_ALGORITHM_ATLAS_PHASE_V1);
-        fsr_sentinel_runtime_set_algorithm(FSR_SENTINEL_ALGORITHM_V1);
+        fsr_sentinel_runtime_set_algorithm(FSR_SENTINEL_ALGORITHM_ATLAS_PHASE_V1);
     }
     nvm_loading = false;
     nvm_dirty   = false;

@@ -12,7 +12,7 @@
  * The module samples the main FSR every FSR_SCAN_INTERVAL_MS and steps the
  * active Sentinel algorithm on its own cadence (v1–v3 use
  * FSR_SENTINEL_SHADOW_INTERVAL_MS; Atlas uses its editable cadence).
- * is_fsr_touched() always follows the selected Sentinel. Reboot selects v1.
+ * is_fsr_touched() always follows the selected Sentinel. Reboot selects Atlas.
  * Live algorithm and parameter changes are RAM-only via Raw HID / WebHID.
  *
  * When FSR_MOUSE_LAYER and POINTING_DEVICE_AUTO_MOUSE_ENABLE are defined,
@@ -28,12 +28,12 @@
 #endif
 
 /*
- * Optional independent witness FSR (enable with FSR_THUMB_PIN / keymap
+ * Optional independent witness FSR (enable with FSR_WITNESS_PIN / keymap
  * FSR_WITNESS_ENABLE). Its thresholded state is logged only and never
  * participates in touch detection or Auto Mouse activation.
  */
-#if defined(FSR_THUMB_PIN) && !defined(FSR_THUMB_TOUCH_THRESHOLD)
-#    define FSR_THUMB_TOUCH_THRESHOLD 100
+#if defined(FSR_WITNESS_PIN) && !defined(FSR_WITNESS_TOUCH_THRESHOLD)
+#    define FSR_WITNESS_TOUCH_THRESHOLD 100
 #endif
 
 #ifndef FSR_SCAN_INTERVAL_MS
@@ -51,7 +51,7 @@
  *   r     - raw GP26 ADC
  *   touch - Sentinel touched (0/1)
  *   mx,my - trackball delta since previous sample
- *   p28   - GP28 witness ADC (only when FSR_THUMB_PIN is set)
+ *   p28   - GP28 witness ADC (only when FSR_WITNESS_PIN is set)
  *
  * USB console budget is ~32 B/ms; keep lines short for ~1 kHz.
  */

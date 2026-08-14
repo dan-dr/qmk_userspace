@@ -30,7 +30,7 @@ int main(void) {
     assert(send_count == 1U);
     assert(data[2] == FSR_SENTINEL_RUNTIME_SCHEMA_VERSION);
     assert(data[3] == FSR_SENTINEL_ALGORITHM_COUNT);
-    assert(data[4] == FSR_SENTINEL_ALGORITHM_V1);
+    assert(data[4] == FSR_SENTINEL_ALGORITHM_ATLAS_PHASE_V1);
 
     command(data, fsr_sentinel_hid_get_algorithm);
     data[2] = 1;
@@ -126,7 +126,7 @@ int main(void) {
     data[2] = FSR_SENTINEL_ALGORITHM_ATLAS_PHASE_V1;
     data[3] = FSR_ATLAS_PARAM_RETOUCH_RISE;
     assert(fsr_sentinel_handle_command(data, sizeof(data)));
-    assert(data[11] == 30U);
+    assert(data[11] == 40U);
 
     unsigned before = send_count;
     assert(!fsr_sentinel_handle_command(data, 31U));
