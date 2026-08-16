@@ -10,26 +10,24 @@ import tempfile
 import unittest
 from pathlib import Path
 
-
-REPOSITORY = Path(__file__).resolve().parents[4]
-MODULE = REPOSITORY / "modules/ddyo/fsr_layer"
-LAB = REPOSITORY / "tools/fsr-sentinel-lab"
-sys.path.insert(0, str(LAB))
-
-from common import load_new_samples, load_run7_samples  # noqa: E402
-from detectors import (  # noqa: E402
-    V2Detector,
-    V2Params,
-    V3Detector,
-    V3Params,
-)
-from synthetic import locked as synthetic_locked  # noqa: E402
+from paths import MODULE, find_userspace
 
 
 class FsrSentinelRuntimeParityTest(unittest.TestCase):
     def test_successors_match_lab_on_real_and_synthetic_rows(self) -> None:
         compiler = shutil.which("cc")
         self.assertIsNotNone(compiler, "host C compiler is required")
+        userspace = find_userspace()
+        if userspace is None:
+            self.skipTest("qmk_userspace checkout is not available")
+        lab = userspace / "tools/fsr-sentinel-lab"
+        if not lab.is_dir():
+            self.skipTest("FSR Sentinel lab is not available")
+        sys.path.insert(0, str(lab))
+        from common import load_new_samples, load_run7_samples
+        from detectors import V2Detector, V2Params, V3Detector, V3Params
+        from synthetic import locked as synthetic_locked
+
         samples = load_new_samples() + load_run7_samples() + synthetic_locked()
         replay_input = "".join(
             f"{row.reading},{row.t_ms},{row.sequence},{row.motion_x},{row.motion_y}\n"

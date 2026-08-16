@@ -1,7 +1,7 @@
 {
   "modules": [
     "bastardkb/bk_pointing_device",
-    "bastardkb/argos",
+    "ddyo/argos",
     "ddyo/fsr_layer",
     "srwi/keypeek_layer_notify",
     "getreuer/select_word",

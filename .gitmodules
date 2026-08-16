@@ -8,3 +8,7 @@
 [submodule "modules/getreuer"]
 	path = modules/getreuer
 	url = https://github.com/getreuer/qmk-modules.git
+[submodule "modules/ddyo"]
+	path = modules/ddyo
+	url = https://github.com/dan-dr/qmk_modules.git
+	branch = main

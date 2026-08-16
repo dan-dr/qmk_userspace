@@ -11,14 +11,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from paths import MODULE, find_userspace
 
-REPOSITORY = Path(__file__).resolve().parents[4]
-MODULE = REPOSITORY / "modules/ddyo/fsr_layer"
+USERSPACE = find_userspace()
 ANALYSIS = (
-    REPOSITORY / "fsr-recordings/2026-08-03-video-run7/analysis"
+    USERSPACE / "fsr-recordings/2026-08-03-video-run7/analysis"
+    if USERSPACE is not None
+    else None
 )
-REFERENCE = ANALYSIS / "reference"
-SAMPLES = ANALYSIS / "samples.csv"
+REFERENCE = ANALYSIS / "reference" if ANALYSIS is not None else None
+SAMPLES = ANALYSIS / "samples.csv" if ANALYSIS is not None else None
 SAMPLES_SHA256 = "b3c794530c7abfb0a6d87ced75d129fa0eb4425100322cef8276e671683e1cb7"
 REFERENCE_C_SHA256 = "74801b2b57a74ec72dda96df64bb0fa51047838494895ea29b9db452a1bfb7c3"
 REFERENCE_H_SHA256 = "62a675f1e2d1d35b237161cd001bdc60e502b8bc046021abceda7e3368f49710"
@@ -28,7 +30,12 @@ class FsrSentinelParityTest(unittest.TestCase):
     def test_all_canonical_run7_rows_match_frozen_reference(self) -> None:
         compiler = shutil.which("cc")
         self.assertIsNotNone(compiler, "host C compiler is required")
-        if not SAMPLES.exists() or not REFERENCE.exists():
+        if (
+            SAMPLES is None
+            or REFERENCE is None
+            or not SAMPLES.exists()
+            or not REFERENCE.exists()
+        ):
             self.skipTest("ignored Run7 evidence tree is not available")
         self.assertEqual(
             hashlib.sha256(SAMPLES.read_bytes()).hexdigest(), SAMPLES_SHA256

@@ -9,13 +9,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from paths import MODULE, TESTS, find_userspace
 
-REPOSITORY = Path(__file__).resolve().parents[4]
-MODULE = REPOSITORY / "modules/ddyo/fsr_layer"
-TESTS = MODULE / "tests"
+USERSPACE = find_userspace()
 REFERENCE = (
-    REPOSITORY
+    USERSPACE
     / "fsr-recordings/2026-08-07-scan-215949/analysis/clean-slate/src"
+    if USERSPACE is not None
+    else None
 )
 
 
@@ -57,6 +58,8 @@ class FsrAtlasPhaseParityTest(unittest.TestCase):
         cxx = shutil.which("c++")
         self.assertIsNotNone(cc, "host C compiler is required")
         self.assertIsNotNone(cxx, "host C++ compiler is required")
+        if REFERENCE is None or not REFERENCE.is_dir():
+            self.skipTest("frozen Atlas reference is not available")
         cases = (
             (0, 1, 1, 100, 1, 10, 20, 1, 10000, 8, 50, 50, 100, 50, 0, 0, 40),
             (1, 5, 3, 80, 1, 25, 30, 2, 2000, 17, 35, 45, 80, 20, 6, 9, 20),

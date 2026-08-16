@@ -9,10 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-
-REPOSITORY = Path(__file__).resolve().parents[4]
-MODULE = REPOSITORY / "modules/ddyo/fsr_layer"
-TESTS = MODULE / "tests"
+from paths import MODULE, TESTS
 
 
 class FsrSentinelHidTest(unittest.TestCase):

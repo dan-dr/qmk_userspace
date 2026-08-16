@@ -23,8 +23,8 @@ The `ddyo` keymap adapts an older Elite-C Charybdis shield to a Sea-Picro/Splink
 
 Pinned as Git submodules:
 
-- [`modules/bastardkb`](https://github.com/dan-dr/qmk_modules), containing BastardKB's Argos and pointing-device modules plus Dan's external VIA dispatch guard
-- `modules/ddyo/fsr_layer`, optional FSR Sentinel touch input with a QMK Auto Mouse bridge
+- [`modules/bastardkb`](https://github.com/dan-dr/bastardkb_qmk_modules), providing the BastardKB pointing-device module
+- [`modules/ddyo`](https://github.com/dan-dr/qmk_modules), providing the customized Argos module and optional FSR Sentinel touch input with a QMK Auto Mouse bridge
 - [`srwi/keypeek_layer_notify`](https://github.com/srwi/qmk-modules/tree/master/keypeek_layer_notify)
 
 ## FSR layer
