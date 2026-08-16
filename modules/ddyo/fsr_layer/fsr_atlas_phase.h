@@ -44,7 +44,7 @@ typedef struct {
     int16_t frontend_param;
     int16_t cadence_ms;
     int16_t gap_ms;
-    int16_t motion_mode;
+    int16_t motion_mode; /* bit0 enter, bit1 hold, bit2 no press required */
     int16_t motion_window_ms;
     int16_t motion_force_floor;
     int16_t motion_threshold;

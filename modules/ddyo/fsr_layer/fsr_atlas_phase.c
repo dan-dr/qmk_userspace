@@ -54,6 +54,21 @@ static uint16_t bounded_u16(int16_t value, uint16_t low, uint16_t high) {
     return (uint16_t)value;
 }
 
+/* bit0 enter, bit1 hold, bit2 rolling alone (no press / near_on required). */
+static uint8_t motion_mode_bits(void) {
+    return (uint8_t)g_fsr_atlas_phase_params.motion_mode & 7U;
+}
+
+static bool motion_is_recent(const fsr_atlas_phase_state_t *state, uint32_t now) {
+    return (uint32_t)(now - state->last_motion_ms) <=
+           bounded_u16(g_fsr_atlas_phase_params.motion_window_ms, 1, 500);
+}
+
+static bool motion_force_ok(bool near_on, bool credible_force, uint8_t motion_mode) {
+    if ((motion_mode & 4U) != 0U) return true;
+    return near_on && credible_force;
+}
+
 static int32_t q8_from_int(int32_t value) {
     return clamp_i32((int64_t)value * 256);
 }
@@ -245,14 +260,14 @@ static decision_t phase_decision(fsr_atlas_phase_state_t *state, int32_t filtere
         state->release_floor = min_i32(state->release_floor, filtered);
         const int32_t rise_from_release = filtered - state->release_floor;
         const bool rearmed = (uint32_t)(now - state->quarantine_since) >= 60U;
-        const uint8_t motion_mode = (uint8_t)g_fsr_atlas_phase_params.motion_mode & 3U;
+        const uint8_t motion_mode = motion_mode_bits();
         const bool motion_recent = (motion_mode & 1U) != 0U &&
-            (uint32_t)(now - state->last_motion_ms) <= bounded_u16(
-                g_fsr_atlas_phase_params.motion_window_ms, 1, 500);
+            motion_is_recent(state, now);
         const int32_t force_floor = bounded_u16(
             g_fsr_atlas_phase_params.motion_force_floor, 1, 500);
-        decision.desired = motion_recent && residual >= force_floor &&
-                           rise_from_release >= retouch_rise;
+        decision.desired = motion_recent &&
+            ((motion_mode & 4U) != 0U ||
+             (residual >= force_floor && rise_from_release >= retouch_rise));
         if (rearmed) state->quarantine_active = false;
     } else {
         decision.desired = residual >= onset_residual || rise >= onset_rise;
@@ -340,22 +355,20 @@ fsr_atlas_phase_output_t fsr_atlas_phase_step(
         push_history(state, state->filtered);
         decision_t decision = phase_decision(state, state->filtered, t_ms,
                                              elapsed);
-        const bool motion_recent = (uint32_t)(t_ms - state->last_motion_ms) <=
-            bounded_u16(g_fsr_atlas_phase_params.motion_window_ms, 1, 500);
+        const bool motion_recent = motion_is_recent(state, t_ms);
         const bool credible_force =
             (int32_t)state->filtered - q8_to_int(state->gate_base_q8) >=
             bounded_u16(g_fsr_atlas_phase_params.motion_force_floor, 1, 500);
-        const uint8_t motion_mode =
-            (uint8_t)g_fsr_atlas_phase_params.motion_mode & 3U;
+        const uint8_t motion_mode = motion_mode_bits();
+        const bool motion_ok = motion_recent &&
+            motion_force_ok(decision.near_on, credible_force, motion_mode);
         if (!state->touched && !decision.desired &&
-            (motion_mode & 1U) != 0U && motion_recent && decision.near_on &&
-            credible_force) {
+            (motion_mode & 1U) != 0U && motion_ok) {
             decision.desired = true;
             decision.on_dwell_ms /= 2U;
         }
         if (state->touched && !decision.desired &&
-            (motion_mode & 2U) != 0U && motion_recent && decision.near_on &&
-            credible_force) {
+            (motion_mode & 2U) != 0U && motion_ok) {
             decision.desired = true;
         }
         dwell(state, decision.desired, t_ms, decision.on_dwell_ms,

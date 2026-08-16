@@ -111,7 +111,7 @@ static const fsr_sentinel_param_meta_t
         {FSR_ATLAS_PARAM_FRONTEND_PARAM, "frontend_param", "Front-end parameter", 1, 1000, 1},
         {FSR_ATLAS_PARAM_CADENCE_MS, "cadence_ms", "Detector cadence", 1, 20, 1},
         {FSR_ATLAS_PARAM_GAP_MS, "gap_ms", "Gap reset", 20, 1000, 100},
-        {FSR_ATLAS_PARAM_MOTION_MODE, "motion_mode", "Motion mode", 0, 3, 1},
+        {FSR_ATLAS_PARAM_MOTION_MODE, "motion_mode", "Motion mode", 0, 7, 1},
         {FSR_ATLAS_PARAM_MOTION_WINDOW_MS, "motion_window_ms", "Motion window", 0, 500, 5},
         {FSR_ATLAS_PARAM_MOTION_FORCE_FLOOR, "motion_force_floor", "Motion force floor", 0, 500, 10},
         {FSR_ATLAS_PARAM_MOTION_THRESHOLD, "motion_threshold", "Motion threshold", 0, 1000, 5},

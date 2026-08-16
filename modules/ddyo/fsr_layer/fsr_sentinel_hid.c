@@ -3,11 +3,13 @@
 
 #include "fsr_sentinel_hid.h"
 
+#include "fsr_layer.h"
 #include "fsr_sentinel_runtime.h"
 
 #include <string.h>
 
 #ifdef FSR_ENABLE
+#    include "debug.h"
 #    include "raw_hid.h"
 #endif
 
@@ -102,6 +104,20 @@ static void write_all_page(uint8_t *payload, uint8_t algorithm,
         write_i16(&payload[3U + offset * 2U], value);
     }
 }
+
+static void write_u32(uint8_t *dest, uint32_t value) {
+    dest[0] = (uint8_t)(value & 0xFFU);
+    dest[1] = (uint8_t)((value >> 8) & 0xFFU);
+    dest[2] = (uint8_t)((value >> 16) & 0xFFU);
+    dest[3] = (uint8_t)((value >> 24) & 0xFFU);
+}
+
+static void write_debug(uint8_t *payload) {
+    memset(payload, 0, RAW_EPSIZE - 2U);
+    payload[0] = debug_enable ? 1U : 0U;
+    payload[1] = FSR_DEBUG_COMPACT_ENABLED;
+    write_i16(&payload[2], (int16_t)FSR_DEBUG_INTERVAL_MS);
+}
 #endif
 
 bool fsr_sentinel_handle_command(uint8_t *data, uint8_t length) {
@@ -127,6 +143,7 @@ bool fsr_sentinel_handle_command(uint8_t *data, uint8_t length) {
             uint16_t generation = fsr_sentinel_runtime_generation();
             payload[4] = (uint8_t)(generation & 0xFFU);
             payload[5] = (uint8_t)(generation >> 8);
+            payload[6] = debug_enable ? 1U : 0U;
             break;
         }
         case fsr_sentinel_hid_get_algorithm:
@@ -179,11 +196,59 @@ bool fsr_sentinel_handle_command(uint8_t *data, uint8_t length) {
             write_all_page(payload, algorithm, 0U);
             break;
         }
+        case fsr_sentinel_hid_get_debug:
+            write_debug(payload);
+            break;
+        case fsr_sentinel_hid_set_debug:
+            debug_enable = payload[0] != 0U;
+            write_debug(payload);
+            break;
         default:
             return true;
     }
 
     raw_hid_send(data, length);
     return true;
+#endif
+}
+
+void fsr_sentinel_hid_send_sample(uint32_t scan, uint32_t t_ms, int16_t reading,
+                                  int16_t filtered, int16_t motion_x,
+                                  int16_t motion_y, int16_t witness,
+                                  uint8_t touched, uint8_t state,
+                                  uint8_t algorithm, uint16_t generation) {
+#ifndef FSR_ENABLE
+    (void)scan;
+    (void)t_ms;
+    (void)reading;
+    (void)filtered;
+    (void)motion_x;
+    (void)motion_y;
+    (void)witness;
+    (void)touched;
+    (void)state;
+    (void)algorithm;
+    (void)generation;
+#else
+    if (!debug_enable) {
+        return;
+    }
+    uint8_t data[RAW_EPSIZE];
+    memset(data, 0, sizeof(data));
+    data[0] = FSR_SENTINEL_HID_PREFIX;
+    data[1] = fsr_sentinel_hid_debug_sample;
+    write_u32(&data[2], scan);
+    write_u32(&data[6], t_ms);
+    write_i16(&data[10], reading);
+    write_i16(&data[12], filtered);
+    write_i16(&data[14], motion_x);
+    write_i16(&data[16], motion_y);
+    write_i16(&data[18], witness);
+    data[20] = touched;
+    data[21] = state;
+    data[22] = algorithm;
+    data[23] = (uint8_t)(generation & 0xFFU);
+    data[24] = (uint8_t)(generation >> 8);
+    raw_hid_send(data, RAW_EPSIZE);
 #endif
 }

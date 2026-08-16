@@ -6,38 +6,28 @@ transport Argos/VIA use, not WebUSB.
 
 ## Run
 
-Serve the repository root over localhost. Serving the root lets the experiment
-catalogue stream the ignored local analysis CSVs as well as the web assets:
+From this directory:
+
+```bash
+./run.sh
+```
+
+That serves the repository root on `http://127.0.0.1:8766` (needed for ES
+modules and WebHID) and opens
+`http://127.0.0.1:8766/tools/fsr-sentinel-web/`. If that port is already serving,
+it just opens the page. Override with `PORT=9000 ./run.sh` if needed.
+
+Manual equivalent:
 
 ```bash
 cd /Users/dan/Projects/keebs/qmk_userspace
 python3 -m http.server 8766 --bind 127.0.0.1
 ```
 
-Open `http://127.0.0.1:8766/tools/fsr-sentinel-web/`.
-
-The page has two independent areas:
-
-- live firmware algorithms discovered over WebHID
-- the complete final Atlas v3 catalogue: 344,076 selectable configurations
-  from 15 families, each with editable family, front-end, cadence, gap, motion,
-  and `p0` through `p9` fields
-
-Use **Load final Atlas v3 run** for the canonical final evidence. Use **Load
-other run CSVs** for any other `broad-full-development.csv` and
-`local-full-development.csv` pair. Edited candidates export as JSON and remain
-unvalidated until replayed.
-
-For `bidirectional_excursion_latch` rows, **Apply to keyboard** translates the
-editable configuration to the 17 Atlas Phase fields, validates every value
-against the connected firmware schema, then selects experimental Atlas and
-writes the complete configuration. Other analysis families have no exact
-firmware mapping, so their apply button stays disabled. Preflight validation
-happens before selection or writes, preventing an invalid import from partially
-changing the device.
-
-For live firmware control, connect the **FSR / trackball half** over USB, then
-choose **Connect**.
+Connect the **FSR / trackball half** over USB, then choose **Connect**. The
+feel buttons stay the same across v1–v3 and Atlas; motion assist hides on
+detectors that ignore the trackball. Each click writes a small coordinated
+nudge through the existing parameter protocol. Raw parameters stay below.
 
 ## Protocol
 
@@ -50,11 +40,6 @@ and defaults to raw input. Median is an optional front end, not a fixed stage.
 Adding a firmware registry entry is enough; there is no duplicated live
 algorithm list in the web app. Legacy `GET_ALL` returns at most 14 values;
 `GET_ALL_PAGE` exposes larger schemas without overflowing a 32-byte report.
-
-Manual CSV imports are validated before display. Missing columns, invalid
-numbers, unknown families or front ends, missing `p0` through `p9`, duplicate
-IDs, and unsupported multiline records fail visibly instead of becoming
-zero-valued candidates.
 
 GP26 is the combined signal from three parallel RP-C5ST-0.1G sensors under the
 trackball. GP28 may host an optional FSR400 thumb witness (`FSR_WITNESS_ENABLE`);

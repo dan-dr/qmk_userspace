@@ -1,4 +1,11 @@
-import { ALGORITHM_HELP, paramHelpFor } from "./param-help.mjs";
+import {
+  ALGORITHM_HELP,
+  PARAM_TITLES,
+  enumOptionsFor,
+  frontendParamHelpFor,
+  paramHelpFor,
+} from "./param-help.mjs";
+import { feelAxesFor, feelNudgeKeys, planFeelNudge, symptomsForParam } from "./feel.mjs";
 
 const FSR_PREFIX = 0x91;
 const CMD = {
@@ -9,12 +16,14 @@ const CMD = {
   RESET_DEFAULTS: 0x05,
   GET_ALGORITHM: 0x06,
   SET_ALGORITHM: 0x07,
+  GET_DEBUG: 0x09,
+  SET_DEBUG: 0x0A,
+  DEBUG_SAMPLE: 0x10,
 };
 const REPORT_SIZE = 32;
 const FILTERS = [{ vendorId: 0xa8f8, usagePage: 0xff60, usage: 0x61 }];
-const FRONTEND_NAMES = [
-  "raw", "causal mean", "causal median", "slew limited", "exponential",
-];
+const STATE_NAMES = ["idle", "touched", "recovery"];
+const CONSOLE_LIMIT = 400;
 
 const els = {
   connect: document.getElementById("connect"),
@@ -28,7 +37,24 @@ const els = {
   metaCount: document.getElementById("meta-count"),
   metaDevice: document.getElementById("meta-device"),
   installedCount: document.getElementById("installed-count"),
+  feel: document.getElementById("feel"),
+  feelAxes: document.getElementById("feel-axes"),
+  paramsHeading: document.getElementById("params-heading"),
   params: document.getElementById("params"),
+  debug: document.getElementById("debug"),
+  debugDrawerToggle: document.getElementById("debug-drawer-toggle"),
+  debugClose: document.getElementById("debug-close"),
+  debugEnable: document.getElementById("debug-enable"),
+  debugHelp: document.getElementById("debug-help"),
+  debugHud: document.getElementById("debug-hud"),
+  hudReading: document.getElementById("hud-reading"),
+  hudTouch: document.getElementById("hud-touch"),
+  hudState: document.getElementById("hud-state"),
+  hudMotion: document.getElementById("hud-motion"),
+  debugPause: document.getElementById("debug-pause"),
+  debugClear: document.getElementById("debug-clear"),
+  debugRate: document.getElementById("debug-rate"),
+  consoleLog: document.getElementById("console-log"),
 };
 
 /** @type {HIDDevice | null} */
@@ -39,16 +65,57 @@ let algorithms = new Map();
 let schema = new Map();
 let activeAlgorithm = 1;
 let inflight = Promise.resolve();
+let debugEnabled = false;
+let debugPaused = false;
+let debugSupported = false;
+let sampleCount = 0;
+let sampleWindowStart = 0;
+const consoleLines = [];
 
 function setStatus(text) {
-  els.status.textContent = text;
+  if (els.status) els.status.textContent = text;
 }
 
 function setConnected(connected) {
-  els.refresh.disabled = !connected;
-  els.reset.disabled = !connected;
-  els.algorithm.disabled = !connected;
-  els.connect.textContent = connected ? "Disconnect" : "Connect";
+  if (els.refresh) els.refresh.disabled = !connected;
+  if (els.reset) els.reset.disabled = !connected;
+  if (els.algorithm) els.algorithm.disabled = !connected;
+  if (els.connect) els.connect.textContent = connected ? "Disconnect" : "Connect";
+  if (els.debugEnable) els.debugEnable.disabled = !connected;
+  if (els.debugPause) els.debugPause.disabled = !connected;
+  if (els.debugClear) els.debugClear.disabled = !connected;
+  if (!connected) {
+    document.body.classList.remove("feel-open");
+    setDebugOpen(false);
+    if (els.feel) els.feel.hidden = true;
+    if (els.paramsHeading) els.paramsHeading.hidden = true;
+    if (els.debugHud) els.debugHud.hidden = true;
+    debugEnabled = false;
+    debugSupported = false;
+    if (els.debugEnable) els.debugEnable.checked = false;
+  }
+}
+
+function setFeelOpen(open) {
+  document.body.classList.toggle("feel-open", open);
+  if (els.feel) els.feel.hidden = !open;
+}
+
+function setDebugOpen(open) {
+  document.body.classList.toggle("debug-open", open);
+  if (els.debug) els.debug.hidden = !open;
+  if (els.debugDrawerToggle) {
+    els.debugDrawerToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+}
+
+function readU32(bytes, offset) {
+  return (
+    bytes[offset] +
+    bytes[offset + 1] * 256 +
+    bytes[offset + 2] * 65536 +
+    bytes[offset + 3] * 16777216
+  ) >>> 0;
 }
 
 function readI16(bytes, offset) {
@@ -58,6 +125,118 @@ function readI16(bytes, offset) {
 function writeI16(bytes, offset, value) {
   bytes[offset] = value & 0xff;
   bytes[offset + 1] = (value >> 8) & 0xff;
+}
+
+function onHidReport(event) {
+  const bytes = new Uint8Array(event.data.buffer);
+  if (bytes[0] !== FSR_PREFIX || bytes[1] !== CMD.DEBUG_SAMPLE) return;
+  ingestSample(bytes);
+}
+
+function ingestSample(bytes) {
+  const sample = {
+    scan: readU32(bytes, 2),
+    tMs: readU32(bytes, 6),
+    reading: readI16(bytes, 10),
+    filtered: readI16(bytes, 12),
+    mx: readI16(bytes, 14),
+    my: readI16(bytes, 16),
+    witness: readI16(bytes, 18),
+    touch: bytes[20] === 1,
+    state: STATE_NAMES[bytes[21]] ?? String(bytes[21]),
+    alg: bytes[22],
+    gen: bytes[23] | (bytes[24] << 8),
+  };
+  if (els.debugHud) {
+    els.debugHud.hidden = false;
+    els.debugHud.classList.toggle("touched", sample.touch);
+  }
+  if (els.hudReading) els.hudReading.textContent = `r ${sample.reading}`;
+  if (els.hudTouch) els.hudTouch.textContent = sample.touch ? "touch on" : "touch off";
+  if (els.hudState) els.hudState.textContent = sample.state;
+  if (els.hudMotion) els.hudMotion.textContent = `m ${sample.mx}, ${sample.my}`;
+  const now = performance.now();
+  if (sampleWindowStart === 0) sampleWindowStart = now;
+  sampleCount += 1;
+  if (now - sampleWindowStart >= 1000) {
+    if (els.debugRate) els.debugRate.textContent = `${sampleCount} Hz`;
+    sampleCount = 0;
+    sampleWindowStart = now;
+  }
+  if (debugPaused) return;
+  const line = [
+    String(sample.tMs).padStart(8),
+    `r:${sample.reading}`,
+    sample.touch ? "T" : ".",
+    sample.state.padEnd(8),
+    `m:${sample.mx},${sample.my}`,
+    `alg:${sample.alg}`,
+  ].join("  ");
+  consoleLines.push(line);
+  if (consoleLines.length > CONSOLE_LIMIT) consoleLines.splice(0, consoleLines.length - CONSOLE_LIMIT);
+  renderConsole();
+}
+
+function renderConsole() {
+  if (!els.consoleLog) return;
+  const atBottom =
+    els.consoleLog.scrollHeight - els.consoleLog.scrollTop - els.consoleLog.clientHeight < 24;
+  els.consoleLog.textContent = consoleLines.length
+    ? consoleLines.join("\n")
+    : "No samples yet.";
+  if (atBottom) els.consoleLog.scrollTop = els.consoleLog.scrollHeight;
+}
+
+function applyDebugState(enabled, { compact, intervalMs } = {}) {
+  debugEnabled = Boolean(enabled);
+  debugSupported = true;
+  els.debugEnable.checked = debugEnabled;
+  els.debugEnable.disabled = false;
+  const extras = [];
+  if (compact) extras.push("compact USB CSV");
+  if (intervalMs) extras.push(`HID ${intervalMs} ms`);
+  if (els.debugHelp) {
+    els.debugHelp.textContent = extras.length
+      ? `Same flag as DB_TOGG. ${extras.join(" · ")}. USB serial capture is unchanged.`
+      : "Toggles the same flag as DB_TOGG. Samples stream here over Raw HID.";
+  }
+  if (debugEnabled) setDebugOpen(true);
+}
+
+async function refreshDebug() {
+  try {
+    const reply = await sendCommand(CMD.GET_DEBUG, [], 400);
+    applyDebugState(reply[2] === 1, {
+      compact: reply[3] === 1,
+      intervalMs: readI16(reply, 4),
+    });
+  } catch {
+    debugSupported = false;
+    els.debugEnable.disabled = true;
+    if (els.debugHelp) {
+      els.debugHelp.textContent =
+        "Connected firmware has no debug HID yet. Flash this checkout to toggle debug and stream the console here.";
+    }
+  }
+}
+
+async function toggleDebug() {
+  if (!debugSupported) {
+    els.debugEnable.checked = false;
+    return;
+  }
+  const wanted = els.debugEnable.checked;
+  try {
+    const reply = await sendCommand(CMD.SET_DEBUG, [wanted ? 1 : 0]);
+    applyDebugState(reply[2] === 1, {
+      compact: reply[3] === 1,
+      intervalMs: readI16(reply, 4),
+    });
+    setStatus(debugEnabled ? "FSR debug on. Streaming samples to the console." : "FSR debug off.");
+  } catch (error) {
+    els.debugEnable.checked = debugEnabled;
+    setStatus(error.message);
+  }
 }
 
 function readCString(bytes, offset) {
@@ -71,7 +250,7 @@ function queue(task) {
   return inflight;
 }
 
-function sendCommand(command, payload = []) {
+function sendCommand(command, payload = [], timeoutMs = 1500) {
   return queue(async () => {
     if (!device?.opened) throw new Error("Not connected");
     const request = new Uint8Array(REPORT_SIZE);
@@ -82,7 +261,7 @@ function sendCommand(command, payload = []) {
       const timer = setTimeout(() => {
         device.removeEventListener("inputreport", onReport);
         reject(new Error("Timed out waiting for HID reply"));
-      }, 1500);
+      }, timeoutMs);
       function onReport(event) {
         const bytes = new Uint8Array(event.data.buffer);
         if (bytes[0] !== FSR_PREFIX || bytes[1] !== command) return;
@@ -152,9 +331,106 @@ function renderAlgorithmHelp(algorithmKey) {
   els.algorithmHelp.hidden = !text;
 }
 
+function liveParamState() {
+  const values = {};
+  const bounds = {};
+  const rows = {};
+  for (const [index, meta] of schema) {
+    const input = document.getElementById(`live-param-${meta.key}`);
+    values[meta.key] = Number(input?.value ?? meta.value);
+    bounds[meta.key] = { min: meta.min, max: meta.max, index };
+    rows[meta.key] = { index, input, row: input?.closest(".param") };
+  }
+  return { values, bounds, rows };
+}
+
+function renderFeel(algorithmKey) {
+  if (!els.feel || !els.feelAxes) return;
+  const axes = feelAxesFor(algorithmKey);
+  els.feelAxes.replaceChildren();
+  setFeelOpen(axes.length > 0);
+  if (els.paramsHeading) els.paramsHeading.hidden = schema.size === 0;
+  for (const axis of axes) {
+    const card = document.createElement("article");
+    card.className = "feel-axis";
+    card.title = axis.summary;
+    const title = document.createElement("h3");
+    title.textContent = axis.title;
+    const summary = document.createElement("p");
+    summary.className = "summary";
+    summary.textContent = axis.summary;
+    const keys = document.createElement("p");
+    keys.className = "keys";
+    keys.textContent = feelNudgeKeys(algorithmKey, axis.id).join(" · ");
+    const stepper = document.createElement("div");
+    stepper.className = "feel-stepper";
+    const less = document.createElement("button");
+    less.type = "button";
+    less.textContent = `− ${axis.less}`;
+    less.addEventListener("click", () => {
+      void applyFeel(axis.id, -1);
+    });
+    const more = document.createElement("button");
+    more.type = "button";
+    more.textContent = `+ ${axis.more}`;
+    more.addEventListener("click", () => {
+      void applyFeel(axis.id, 1);
+    });
+    stepper.append(less, more);
+    card.append(title, summary, keys, stepper);
+    els.feelAxes.append(card);
+  }
+}
+
+function liveFrontendValue() {
+  const input = document.getElementById("live-param-frontend");
+  const raw = Number(input?.value);
+  return Number.isFinite(raw) ? raw : 0;
+}
+
+function renderParamEffects(row, algorithmKey, paramKey, help) {
+  const symptoms = [
+    ...new Set([
+      ...(symptomsForParam(algorithmKey, paramKey) ?? []),
+      ...(help?.symptoms ?? []),
+    ]),
+  ];
+  if (symptoms.length) {
+    const tags = document.createElement("p");
+    tags.className = "param-symptoms";
+    tags.textContent = symptoms.join(" · ");
+    row.append(tags);
+  }
+  const options = enumOptionsFor(paramKey);
+  if (options) {
+    const input = row.querySelector("select, input");
+    const chosen = options.find((item) => item.value === Number(input?.value));
+    const blurb = document.createElement("p");
+    blurb.className = "param-enum-detail";
+    blurb.textContent = chosen?.detail ?? "";
+    row.append(blurb);
+    row.title = chosen ? `${chosen.label}. ${chosen.detail}` : paramKey;
+    return;
+  }
+  if (help) {
+    const effects = document.createElement("p");
+    effects.className = "param-effects";
+    const raise = document.createElement("span");
+    raise.className = "effect raise";
+    raise.textContent = `↑ ${help.raise}`;
+    const lower = document.createElement("span");
+    lower.className = "effect lower";
+    lower.textContent = `↓ ${help.lower}`;
+    effects.append(raise, lower);
+    row.append(effects);
+    row.title = `${symptoms.join(" · ")}\n↑ ${help.raise}\n↓ ${help.lower}`;
+  }
+}
+
 function renderParams(values) {
   const algorithmKey = algorithms.get(activeAlgorithm)?.key;
   renderAlgorithmHelp(algorithmKey);
+  renderFeel(algorithmKey);
   els.params.replaceChildren();
   for (const [index, meta] of schema) {
     const row = document.createElement("div");
@@ -162,23 +438,26 @@ function renderParams(values) {
     const label = document.createElement("label");
     label.htmlFor = `live-param-${meta.key}`;
     const title = document.createElement("span");
-    title.textContent = meta.key.replaceAll("_", " ");
+    title.textContent = PARAM_TITLES[meta.key] ?? meta.key.replaceAll("_", " ");
     const key = document.createElement("span");
     key.className = "key";
     key.textContent = meta.key;
     label.append(title, key);
-    const input = meta.key === "frontend"
+    const options = enumOptionsFor(meta.key)?.filter(
+      (item) => item.value >= meta.min && item.value <= meta.max,
+    );
+    const input = options?.length
       ? document.createElement("select")
       : document.createElement("input");
     input.id = `live-param-${meta.key}`;
     input.name = meta.key;
-    if (input instanceof HTMLSelectElement) {
-      FRONTEND_NAMES.forEach((name, value) => {
-        const option = document.createElement("option");
-        option.value = String(value);
-        option.textContent = name;
-        input.append(option);
-      });
+    if (input instanceof HTMLSelectElement && options) {
+      for (const option of options) {
+        const item = document.createElement("option");
+        item.value = String(option.value);
+        item.textContent = option.label;
+        input.append(item);
+      }
     } else {
       input.type = "number";
       input.min = String(meta.min);
@@ -187,37 +466,37 @@ function renderParams(values) {
     }
     input.value = String(values[index] ?? meta.value);
     input.addEventListener("change", () => {
-      void applyParam(index, Number(input.value), row, input);
+      void applyParam(index, Number(input.value), row, input).then(() => {
+        if (meta.key === "frontend") renderParams(liveValues());
+      });
     });
     const range = document.createElement("span");
     range.className = "range";
-    range.textContent = `${meta.min}…${meta.max} (default ${meta.defaultValue})`;
+    range.textContent = options
+      ? "Named choice"
+      : `${meta.min}…${meta.max}`;
     const controls = document.createElement("div");
     controls.className = "param-controls";
     controls.append(input, range);
     row.append(label, controls);
-    const help = paramHelpFor(algorithmKey, meta.key);
-    if (help) {
-      const blurb = document.createElement("p");
-      blurb.className = "param-help";
-      blurb.textContent = help.summary;
-      const effects = document.createElement("p");
-      effects.className = "param-effects";
-      const raise = document.createElement("span");
-      raise.className = "effect raise";
-      raise.textContent = `Raise: ${help.raise}`;
-      const lower = document.createElement("span");
-      lower.className = "effect lower";
-      lower.textContent = `Lower: ${help.lower}`;
-      effects.append(raise, lower);
-      row.append(blurb, effects);
-    }
+    const help = meta.key === "frontend_param"
+      ? { ...paramHelpFor(algorithmKey, meta.key), ...frontendParamHelpFor(liveFrontendValue()) }
+      : paramHelpFor(algorithmKey, meta.key);
+    renderParamEffects(row, algorithmKey, meta.key, help);
     els.params.append(row);
   }
 }
 
+function liveValues() {
+  return [...schema.values()].map((meta) => {
+    const input = document.getElementById(`live-param-${meta.key}`);
+    const value = Number(input?.value ?? meta.value);
+    return Number.isFinite(value) ? value : meta.value;
+  });
+}
+
 async function applyParam(index, value, row, input) {
-  row.classList.remove("error", "dirty");
+  row?.classList.remove("error", "dirty");
   try {
     const payload = new Uint8Array(4);
     payload[0] = activeAlgorithm;
@@ -225,13 +504,41 @@ async function applyParam(index, value, row, input) {
     writeI16(payload, 2, value);
     const reply = parseParam(await sendCommand(CMD.SET_PARAM, payload));
     if (!reply.ok) throw new Error(`Rejected ${schema.get(index)?.key}`);
-    input.value = String(reply.value);
-    row.classList.add("dirty");
+    if (input) input.value = String(reply.value);
+    row?.classList.add("dirty");
     setStatus(`Set ${reply.key} = ${reply.value}. Detector reset; EEPROM save in ~0.5s.`);
+    return reply;
   } catch (error) {
-    row.classList.add("error");
+    row?.classList.add("error");
     setStatus(error.message);
+    return null;
   }
+}
+
+async function applyFeel(axisId, direction) {
+  const algorithmKey = algorithms.get(activeAlgorithm)?.key;
+  const { values, bounds, rows } = liveParamState();
+  const plan = planFeelNudge({ algorithmKey, axisId, direction, values, bounds });
+  if (plan.unavailable) {
+    setStatus("This feel control is not available on the selected algorithm.");
+    return;
+  }
+  if (plan.changes.length === 0) {
+    setStatus("Already at the limit for this feel.");
+    return;
+  }
+  const applied = [];
+  for (const change of plan.changes) {
+    const target = rows[change.key];
+    if (!target) {
+      setStatus(`Missing live control for ${change.key}`);
+      return;
+    }
+    const reply = await applyParam(target.index, change.to, target.row, target.input);
+    if (!reply) return;
+    applied.push(`${reply.key} ${change.from}→${reply.value}`);
+  }
+  setStatus(`Feel nudge: ${applied.join(", ")}. Detector reset; EEPROM save in ~0.5s.`);
 }
 
 async function refreshAll() {
@@ -255,6 +562,7 @@ async function refreshAll() {
     ? `${device.productName || "keyboard"} (${device.vendorId.toString(16)}:${device.productId.toString(16)})`
     : "";
   renderParams(values);
+  await refreshDebug();
   setStatus(`Synced ${active.key}`);
 }
 
@@ -274,26 +582,35 @@ async function changeAlgorithm() {
 
 async function connect() {
   if (!("hid" in navigator)) {
-    setStatus("WebHID unavailable. Use Chrome or Edge on localhost.");
+    setStatus("WebHID unavailable. Use Chrome or Edge on http://127.0.0.1 (not file://).");
     return;
   }
   if (device) {
+    device.removeEventListener("inputreport", onHidReport);
     await device.close();
     device = null;
     setConnected(false);
+    setStatus("Disconnected");
     return;
   }
   try {
+    setStatus("Choose the FSR / trackball half…");
     const devices = await navigator.hid.requestDevice({ filters: FILTERS });
-    if (!devices.length) return;
+    if (!devices.length) {
+      setStatus("No device chosen. Click Connect and pick the FSR half.");
+      return;
+    }
     device = devices[0];
     await device.open();
+    device.addEventListener("inputreport", onHidReport);
     setConnected(true);
+    setStatus("Connected. Reading parameters…");
     await refreshAll();
   } catch (error) {
+    if (device) device.removeEventListener("inputreport", onHidReport);
     device = null;
     setConnected(false);
-    setStatus(error.message);
+    setStatus(error.message || "Connect failed");
   }
 }
 
@@ -304,45 +621,27 @@ async function resetDefaults() {
   setStatus("Defaults restored. Detector reset; EEPROM save in ~0.5s.");
 }
 
-async function applyAtlasConfig(values) {
-  if (!device?.opened) throw new Error("Connect the keyboard before applying a candidate");
-  const atlas = [...algorithms.values()].find((item) => item.key === "atlas_phase_v1");
-  if (!atlas) throw new Error("Connected firmware does not expose Atlas Phase v1");
-  if (!Array.isArray(values) || values.length !== atlas.paramCount) {
-    throw new Error(`Atlas Phase v1 requires ${atlas.paramCount} parameters`);
-  }
-  const atlasSchema = await fetchSchema(atlas.id, atlas.paramCount);
-  for (let index = 0; index < values.length; index += 1) {
-    const value = values[index];
-    const meta = atlasSchema.get(index);
-    if (!Number.isInteger(value) || !meta || value < meta.min || value > meta.max) {
-      throw new Error(`${meta?.key ?? `parameter ${index}`} is outside firmware bounds`);
-    }
-  }
-  const selected = await sendCommand(CMD.SET_ALGORITHM, [atlas.id]);
-  if (selected[3] !== 1 || selected[2] !== atlas.id) {
-    throw new Error("Firmware rejected Atlas Phase v1 selection");
-  }
-  activeAlgorithm = atlas.id;
-  for (let index = 0; index < values.length; index += 1) {
-    const payload = new Uint8Array(4);
-    payload[0] = atlas.id;
-    payload[1] = index;
-    writeI16(payload, 2, values[index]);
-    const reply = parseParam(await sendCommand(CMD.SET_PARAM, payload));
-    if (!reply.ok || reply.value !== values[index]) {
-      throw new Error(`Firmware rejected ${atlasSchema.get(index).key}`);
-    }
-  }
-  schema = new Map();
-  await refreshAll();
-  setStatus("Applied 17 Atlas Phase v1 parameters. Touch released; EEPROM save in ~0.5s.");
+try {
+  if (!els.connect) throw new Error("Connect button missing from the page");
+  els.connect.addEventListener("click", () => void connect());
+  els.refresh?.addEventListener("click", () => void refreshAll());
+  els.reset?.addEventListener("click", () => void resetDefaults());
+  els.algorithm?.addEventListener("change", () => void changeAlgorithm());
+  els.debugDrawerToggle?.addEventListener("click", () => {
+    setDebugOpen(Boolean(els.debug?.hidden));
+  });
+  els.debugClose?.addEventListener("click", () => setDebugOpen(false));
+  els.debugEnable?.addEventListener("change", () => void toggleDebug());
+  els.debugPause?.addEventListener("click", () => {
+    debugPaused = !debugPaused;
+    if (els.debugPause) els.debugPause.textContent = debugPaused ? "Resume" : "Pause";
+  });
+  els.debugClear?.addEventListener("click", () => {
+    consoleLines.length = 0;
+    renderConsole();
+  });
+  setConnected(false);
+} catch (error) {
+  setStatus(`UI failed to start: ${error.message}`);
+  console.error(error);
 }
-
-window.fsrSentinel = Object.freeze({ applyAtlasConfig });
-
-els.connect.addEventListener("click", () => void connect());
-els.refresh.addEventListener("click", () => void refreshAll());
-els.reset.addEventListener("click", () => void resetDefaults());
-els.algorithm.addEventListener("change", () => void changeAlgorithm());
-setConnected(false);

@@ -3,6 +3,7 @@
 
 #include "fsr_layer.h"
 
+#include "fsr_sentinel_hid.h"
 #include "fsr_sentinel_nvm.h"
 #include "fsr_sentinel_runtime.h"
 #include "quantum.h"
@@ -21,6 +22,8 @@ static bool fsr_active                       = true;
 static bool fsr_manual_reset_pending         = false;
 static bool fsr_initialized                  = false;
 static uint16_t fsr_scan_timer               = 0;
+static uint16_t fsr_hid_stream_timer         = 0;
+static bool     fsr_hid_last_touch           = false;
 #    ifndef FSR_DEBUG_COMPACT
 static uint16_t fsr_debug_timer              = 0;
 #    endif
@@ -32,6 +35,8 @@ static int16_t fsr_last_reading              = 0;
 static int16_t fsr_filtered                  = 0;
 static int32_t fsr_debug_motion_x            = 0;
 static int32_t fsr_debug_motion_y            = 0;
+static int32_t fsr_hid_motion_x              = 0;
+static int32_t fsr_hid_motion_y              = 0;
 static int32_t fsr_sentinel_motion_x         = 0;
 static int32_t fsr_sentinel_motion_y         = 0;
 #    ifdef FSR_WITNESS_PIN
@@ -117,6 +122,9 @@ static void fsr_reset_sentinel(const char *reason) {
     fsr_sentinel_last_gap     = false;
     fsr_sentinel_motion_x     = 0;
     fsr_sentinel_motion_y     = 0;
+    fsr_hid_motion_x          = 0;
+    fsr_hid_motion_y          = 0;
+    fsr_hid_stream_timer      = 0;
     fsr_filtered              = 0;
     fsr_touched               = false;
     fsr_touch_timer           = 0;
@@ -318,12 +326,52 @@ static void fsr_debug_flush_batch(void) {
 }
 #    endif
 
+static int16_t fsr_saturate_i16(int32_t value) {
+    if (value < INT16_MIN) {
+        return INT16_MIN;
+    }
+    if (value > INT16_MAX) {
+        return INT16_MAX;
+    }
+    return (int16_t)value;
+}
+
+static void fsr_hid_maybe_send(int16_t reading) {
+    bool edge = fsr_touched != fsr_hid_last_touch;
+    fsr_hid_last_touch = fsr_touched;
+    if (!debug_enable) {
+        fsr_hid_stream_timer = 0;
+        return;
+    }
+    if (fsr_hid_stream_timer == 0) {
+        fsr_hid_stream_timer = timer_read();
+    } else if (!edge &&
+               timer_elapsed(fsr_hid_stream_timer) < FSR_DEBUG_INTERVAL_MS) {
+        return;
+    }
+    fsr_hid_stream_timer = timer_read();
+    int16_t witness = 0;
+#    ifdef FSR_WITNESS_PIN
+    witness = fsr_witness_reading;
+#    endif
+    fsr_sentinel_hid_send_sample(
+        fsr_scan_count, fsr_scan_time_ms, reading, fsr_filtered,
+        fsr_saturate_i16(fsr_hid_motion_x), fsr_saturate_i16(fsr_hid_motion_y),
+        witness, fsr_touched ? 1U : 0U, (uint8_t)fsr_sentinel_output.state,
+        fsr_sentinel_runtime_active_algorithm(),
+        fsr_sentinel_runtime_generation());
+    fsr_hid_motion_x = 0;
+    fsr_hid_motion_y = 0;
+}
+
 static void fsr_record_motion(report_mouse_t report) {
     if (!fsr_active) {
         return;
     }
     fsr_debug_motion_x += report.x;
     fsr_debug_motion_y += report.y;
+    fsr_hid_motion_x += report.x;
+    fsr_hid_motion_y += report.y;
     fsr_sentinel_motion_x += report.x;
     fsr_sentinel_motion_y += report.y;
 }
@@ -530,6 +578,7 @@ void housekeeping_task_fsr_layer(void) {
         fsr_debug_flush_batch();
     }
 #    endif
+    fsr_hid_maybe_send(reading);
 #else
     /* Module linked but inactive until FSR_ENABLE is defined. */
 #endif

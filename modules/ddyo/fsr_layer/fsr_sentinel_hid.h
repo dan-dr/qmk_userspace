@@ -28,6 +28,14 @@
  *                     up to 13 int16 values
  * RESET_DEFAULTS req: algorithm_id
  *                reply: same as GET_ALL_PAGE with start_index 0
+ * GET_DEBUG reply: enabled, compact, interval_ms_u16_le
+ * SET_DEBUG req: enabled
+ *           reply: same as GET_DEBUG. Sets QMK debug_enable (same flag as
+ *                  DB_TOGG). While enabled, firmware also pushes DEBUG_SAMPLE
+ *                  reports about every FSR_DEBUG_INTERVAL_MS.
+ * DEBUG_SAMPLE (unsolicited): scan_u32, t_ms_u32, reading_i16, filtered_i16,
+ *                             mx_i16, my_i16, witness_i16, touch, state, alg,
+ *                             generation_u16
  */
 #define FSR_SENTINEL_HID_PREFIX 0x91
 
@@ -40,6 +48,14 @@ enum {
     fsr_sentinel_hid_get_algorithm = 0x06,
     fsr_sentinel_hid_set_algorithm = 0x07,
     fsr_sentinel_hid_get_all_page = 0x08,
+    fsr_sentinel_hid_get_debug = 0x09,
+    fsr_sentinel_hid_set_debug = 0x0A,
+    fsr_sentinel_hid_debug_sample = 0x10,
 };
 
 bool fsr_sentinel_handle_command(uint8_t *data, uint8_t length);
+void fsr_sentinel_hid_send_sample(uint32_t scan, uint32_t t_ms, int16_t reading,
+                                  int16_t filtered, int16_t motion_x,
+                                  int16_t motion_y, int16_t witness,
+                                  uint8_t touched, uint8_t state,
+                                  uint8_t algorithm, uint16_t generation);

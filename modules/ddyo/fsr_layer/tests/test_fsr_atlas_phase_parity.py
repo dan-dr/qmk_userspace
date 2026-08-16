@@ -104,6 +104,42 @@ class FsrAtlasPhaseParityTest(unittest.TestCase):
                     ).stdout
                     self.assertEqual(actual, expected, f"params={params}")
 
+    def test_rolling_alone_enters_without_press(self) -> None:
+        cc = shutil.which("cc")
+        self.assertIsNotNone(cc, "host C compiler is required")
+        idle_then_roll = "".join(
+            f"1000,{t},0,0\n" for t in range(40)
+        ) + "".join(
+            f"1000,{t},20,0\n" for t in range(40, 90)
+        )
+        defaults = [0, 1, 1, 100, 0, 50, 10, 5, 1500, 8, 45, 40, 70, 40, 0, 5, 40]
+        with tempfile.TemporaryDirectory(prefix="fsr-atlas-roll-") as directory:
+            firmware = Path(directory) / "firmware"
+            subprocess.run(
+                [
+                    str(cc), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    str(MODULE / "fsr_atlas_phase.c"),
+                    str(TESTS / "fsr_atlas_phase_runner.c"),
+                    "-o", str(firmware),
+                ],
+                check=True,
+            )
+
+            def touched(mode: int) -> str:
+                params = list(defaults)
+                params[4] = mode
+                return subprocess.run(
+                    [str(firmware), *[str(value) for value in params]],
+                    input=idle_then_roll, text=True, capture_output=True, check=True,
+                ).stdout
+
+            press_and_roll = touched(1).strip().splitlines()
+            rolling_alone = touched(5).strip().splitlines()
+            self.assertTrue(all(row == "0" for row in press_and_roll),
+                            "mode 1 must still need a press")
+            self.assertIn("1", rolling_alone,
+                          "mode 5 must enter from rolling with no press")
+
 
 if __name__ == "__main__":
     unittest.main()

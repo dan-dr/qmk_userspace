@@ -1,6 +1,7 @@
 // Copyright 2026 ddyo
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "../fsr_layer.h"
 #include "../fsr_sentinel_hid.h"
 #include "../fsr_sentinel_runtime.h"
 
@@ -10,6 +11,7 @@
 #include <string.h>
 
 static unsigned send_count;
+bool debug_enable;
 
 void raw_hid_send(uint8_t *data, uint8_t length) {
     assert(data != NULL);
@@ -127,6 +129,34 @@ int main(void) {
     data[3] = FSR_ATLAS_PARAM_RETOUCH_RISE;
     assert(fsr_sentinel_handle_command(data, sizeof(data)));
     assert(data[11] == 40U);
+
+    debug_enable = false;
+    command(data, fsr_sentinel_hid_get_debug);
+    assert(fsr_sentinel_handle_command(data, sizeof(data)));
+    assert(data[2] == 0U);
+
+    command(data, fsr_sentinel_hid_set_debug);
+    data[2] = 1;
+    assert(fsr_sentinel_handle_command(data, sizeof(data)));
+    assert(debug_enable);
+    assert(data[2] == 1U);
+    assert(data[4] == (uint8_t)(FSR_DEBUG_INTERVAL_MS & 0xFF));
+
+    command(data, fsr_sentinel_hid_get_info);
+    assert(fsr_sentinel_handle_command(data, sizeof(data)));
+    assert(data[8] == 1U);
+
+    unsigned streamed = send_count;
+    fsr_sentinel_hid_send_sample(7, 1234, 1987, 1980, -3, 4, 12, 1, 1, 4, 9);
+    assert(send_count == streamed + 1U);
+
+    command(data, fsr_sentinel_hid_set_debug);
+    data[2] = 0;
+    assert(fsr_sentinel_handle_command(data, sizeof(data)));
+    assert(!debug_enable);
+    streamed = send_count;
+    fsr_sentinel_hid_send_sample(8, 1235, 10, 10, 0, 0, 0, 0, 0, 4, 9);
+    assert(send_count == streamed);
 
     unsigned before = send_count;
     assert(!fsr_sentinel_handle_command(data, 31U));
