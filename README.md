@@ -87,6 +87,17 @@ docs and capture steps are in
 
 Local captures under `fsr-recordings/` are gitignored.
 
+## Local firmware builds
+
+From this userspace, `qmk compile -kb bastardkb/charybdis/4x6/splinktegrated_rev1 -km ddyo`
+uses up to six Make jobs. The wrapper sets `MAKEFLAGS` only for this compile,
+so the bundled macOS Make can run parallel jobs without the newer output
+synchronization option. Compiler messages can interleave.
+
+Use `-j 1` for serial output. Explicit parallel options, existing Make flags,
+other targets, dry runs and the backup-first flash flow pass through unchanged.
+Run `python3 tools/test_qmk_compile.py` to check argument handling without a device.
+
 ## Flash
 
 ```nu

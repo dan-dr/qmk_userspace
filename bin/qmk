@@ -11,6 +11,34 @@ if [[ ! -x "$real_qmk" ]]; then
     exit 127
 fi
 
+# QMK's own -j option also passes --output-sync, which Apple's Make 3.81
+# rejects. MAKEFLAGS keeps the parallelism without that newer output option.
+if [[ "${1:-}" == compile && -z "${MAKEFLAGS+x}${GNUMAKEFLAGS+x}${MFLAGS+x}" ]]; then
+    keyboard=""
+    keymap=""
+    previous=""
+    for argument in "$@"; do
+        case "$argument" in
+            -j*|--parallel|--parallel=*|MAKEFLAGS=*|-h|--help|-n|--dry-run)
+                exec "$real_qmk" "$@" ;;
+            --keyboard=*) keyboard="${argument#*=}" ;;
+            --keymap=*) keymap="${argument#*=}" ;;
+        esac
+        case "$previous" in
+            -kb|--keyboard) keyboard="$argument" ;;
+            -km|--keymap) keymap="$argument" ;;
+        esac
+        previous="$argument"
+    done
+    if [[ "$keyboard" == "$charybdis_keyboard" && "$keymap" == ddyo ]]; then
+        jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || true)"
+        if [[ "$jobs" =~ ^[1-9][0-9]*$ ]] && ((jobs > 1)); then
+            if ((jobs > 6)); then jobs=6; fi
+            export MAKEFLAGS="-j$jobs"
+        fi
+    fi
+fi
+
 if [[ "${1:-}" == "flash" && "${QMK_FLASH_GUARD_BYPASS:-}" != "backup-first-wrapper" ]]; then
     original_args=("$@")
     keyboard=""
