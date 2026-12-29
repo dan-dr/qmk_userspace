@@ -3,13 +3,17 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import random
-from dataclasses import asdict
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager, nullcontext
+from dataclasses import asdict, dataclass
+from itertools import repeat
 
-from common import OUTPUT_ROOT, load_new_samples, load_run7_samples, split_samples
-from detectors import V2Detector, V2Params, V3Detector, V3Params, replay
-from metrics import Metrics, evaluate
+from common import OUTPUT_ROOT, Sample, load_new_samples, load_run7_samples, split_samples
+from detectors import Median3, V2Detector, V2Params, V3Detector, V3Params
+from metrics import Metrics, Timeline, evaluate_prepared, prepare_timeline
 from synthetic import development as synthetic_development
 
 
@@ -47,12 +51,62 @@ def datasets() -> dict[str, list]:
     }
 
 
+@dataclass(frozen=True)
+class Prepared:
+    readings: list[tuple[Sample, int]]
+    timeline: Timeline
+
+
+def prepare(data: dict[str, list[Sample]]) -> dict[str, Prepared]:
+    datasets = {}
+    for name, samples in data.items():
+        median = Median3()
+        readings = [(sample, median.step(sample.reading)) for sample in samples]
+        datasets[name] = Prepared(readings, prepare_timeline(samples))
+    return datasets
+
+
+def score(detector_type, params, prepared: dict[str, Prepared]) -> dict[str, Metrics]:
+    results = {}
+    for name, dataset in prepared.items():
+        step = detector_type(params).step_filtered
+        outputs = [step(sample, filtered) for sample, filtered in dataset.readings]
+        results[name] = evaluate_prepared(dataset.timeline, outputs)
+    return results
+
+
 def evaluate_params(detector_type, params, data) -> tuple[tuple[int, ...], dict[str, Metrics]]:
-    results = {
-        name: evaluate(samples, replay(detector_type(params), samples))
-        for name, samples in data.items()
-    }
+    results = score(detector_type, params, prepare(data))
     return combined_rank(list(results.values())), results
+
+
+def init_worker(prepared):
+    # Each worker receives the dataset once, even across v2 and v3.
+    global worker_data
+    worker_data = prepared
+
+
+def score_worker(detector_type, params):
+    return params, score(detector_type, params, worker_data)
+
+
+@contextmanager
+def search_session(data, jobs: int):
+    if jobs < 1:
+        raise ValueError("jobs must be positive")
+    prepared = prepare(data)
+    workers = (ProcessPoolExecutor(jobs, initializer=init_worker, initargs=(prepared,))
+               if jobs > 1 else nullcontext())
+    with workers as pool:
+        def search(detector_type, candidates, keep=20):
+            if pool is None:
+                results = ((p, score(detector_type, p, prepared)) for p in candidates)
+            else:
+                # Map preserves random draw order, including ties at the cutoff.
+                results = pool.map(score_worker, repeat(detector_type), candidates, chunksize=8)
+            return rank_trials(detector_type, results, keep)
+
+        yield search
 
 
 def candidates_v2(randomizer: random.Random, count: int):
@@ -94,11 +148,16 @@ def candidates_v3(randomizer: random.Random, finalists: list[V2Params], count: i
         yield V3Params(**asdict(base), **dict(zip(choices, extras)))
 
 
-def run_search(detector_type, candidates, data, keep: int = 20):
+def run_search(detector_type, candidates, data, keep: int = 20, *, jobs: int = 1):
+    with search_session(data, jobs) as search:
+        return search(detector_type, candidates, keep)
+
+
+def rank_trials(detector_type, trials, keep):
     strict = []
     balanced = []
-    for index, params in enumerate(candidates, 1):
-        rank, results = evaluate_params(detector_type, params, data)
+    for index, (params, results) in enumerate(trials, 1):
+        rank = combined_rank(list(results.values()))
         strict.append((rank, params, results))
         strict.sort(key=lambda item: item[0])
         del strict[keep:]
@@ -122,23 +181,27 @@ def serialize(leaders):
     ]
 
 
-def main() -> None:
-    data = datasets()
+def development_search(data, jobs: int):
     randomizer = random.Random(20260806)
-    v2 = run_search(V2Detector, candidates_v2(randomizer, 1200), data, keep=30)
-    base_pool = []
-    for category in v2.values():
-        base_pool.extend(item[1] for item in category[:15])
-    v3 = run_search(
-        V3Detector,
-        candidates_v3(randomizer, base_pool, 1000),
-        data,
-        keep=30,
-    )
-    output = {
+    with search_session(data, jobs) as search:
+        v2 = search(V2Detector, candidates_v2(randomizer, 1200), keep=30)
+        base_pool = []
+        for category in v2.values():
+            base_pool.extend(item[1] for item in category[:15])
+        v3 = search(V3Detector, candidates_v3(randomizer, base_pool, 1000), keep=30)
+    return {
         "v2": {name: serialize(value) for name, value in v2.items()},
         "v3": {name: serialize(value) for name, value in v3.items()},
     }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--jobs", type=int, default=1, help="candidate workers (default 1)")
+    args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    output = development_search(datasets(), args.jobs)
     path = OUTPUT_ROOT / "development-search.json"
     path.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
     print(path)

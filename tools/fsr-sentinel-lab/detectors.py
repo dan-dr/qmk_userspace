@@ -60,6 +60,9 @@ class V2Detector:
     def __init__(self, params: V2Params) -> None:
         self.params = params
         self.median = Median3()
+        # Evidence is capped at one 20 ms scan. Both rates are fixed per trial.
+        self.center_steps = tuple(self.rate_step(params.center_rate, dt) for dt in range(21))
+        self.peak_steps = tuple(self.rate_step(params.peak_decay, dt) for dt in range(21))
         self.state = self.IDLE
         self.initialized = False
         self.center_q8 = 0
@@ -87,8 +90,11 @@ class V2Detector:
         return self.params.release_confirm_ms
 
     def step(self, sample: Sample) -> bool:
+        return self.step_filtered(sample, self.median.step(sample.reading))
+
+    def step_filtered(self, sample: Sample, filtered: int) -> bool:
+        """Advance with the causal Median3 value for this sample."""
         self.observe(sample)
-        filtered = self.median.step(sample.reading)
         if not self.initialized:
             self.initialized = True
             self.center_q8 = filtered << 8
@@ -102,7 +108,7 @@ class V2Detector:
         if dt_ms == 0:
             dt_ms = 1
         gap = dt_ms > self.params.gap_release_ms
-        evidence_ms = min(dt_ms, 20)
+        evidence_ms = dt_ms if dt_ms < 20 else 20
 
         if gap:
             self.touch_evidence_ms = 0
@@ -113,9 +119,13 @@ class V2Detector:
 
         if self.state == self.IDLE:
             target = filtered << 8
-            limit = self.rate_step(self.params.center_rate, evidence_ms)
+            limit = self.center_steps[evidence_ms]
             difference = target - self.center_q8
-            self.center_q8 += max(-limit, min(limit, difference))
+            if difference > limit:
+                difference = limit
+            elif difference < -limit:
+                difference = -limit
+            self.center_q8 += difference
             residual = filtered - (self.center_q8 >> 8)
             if residual >= self.touch_threshold(sample):
                 self.touch_evidence_ms = min(65535, self.touch_evidence_ms + evidence_ms)
@@ -132,7 +142,7 @@ class V2Detector:
             if target >= self.peak_q8:
                 self.peak_q8 = target
             else:
-                self.peak_q8 = max(target, self.peak_q8 - self.rate_step(self.params.peak_decay, evidence_ms))
+                self.peak_q8 = max(target, self.peak_q8 - self.peak_steps[evidence_ms])
             drop = (self.peak_q8 >> 8) - filtered
             near_floor = filtered <= self.touch_anchor + self.params.release_floor_margin
             if drop >= self.params.release_drop or near_floor:
